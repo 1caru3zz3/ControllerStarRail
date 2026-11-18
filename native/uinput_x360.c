@@ -237,6 +237,10 @@ typedef struct {
     int key_trigger_lt;
     int key_trigger_rt;
     int hat_x, hat_y;
+    /* Set once the device drives ABS_HAT0* itself. From then on BTN_DPAD_*
+     * events are ignored, so hat-based pads keep their exact old behaviour. */
+    int hat_from_axis;
+    int dpad_key_logged;
     unsigned long long events;
     time_t started;
     volatile sig_atomic_t stopping;
@@ -316,7 +320,6 @@ static const profile_t *find_profile(const char *name) {
 
 static const char *profile_by_identity(const device_info_t *dev) {
     struct { unsigned short vendor, product; const char *profile; } ids[] = {
-        {0x045e, 0x0b13, "redmi"},
         {0x045e, 0x028e, "xbox"}, {0x045e, 0x02e0, "xbox"},
         {0x045e, 0x02fd, "xbox"}, {0x045e, 0x0b12, "xbox"},
         {0x054c, 0x09cc, "ps"}, {0x054c, 0x0ce6, "ps"}, {0x054c, 0x05c4, "ps"},
@@ -327,8 +330,20 @@ static const char *profile_by_identity(const device_info_t *dev) {
         {"Xbox", "xbox"}, {"X-Box", "xbox"}, {"THUNDEROBOT", "xbox"},
         {"DualSense", "ps"}, {"DualShock", "ps"}, {"Wireless Controller", "ps"},
         {"Switch Pro", "switch"}, {"Pro Controller", "switch"},
+        /* Flydigi Direwolf (冰原狼) reports its Xbox layout under its own name
+         * in dinput/FlashPlay mode; its xinput mode already shows up as
+         * "Xbox Wireless Controller" and never reaches this branch. Other
+         * Flydigi models keep the capability-based inference. */
+        {"Direwolf", "xbox"}, {"DIREWOLF", "xbox"},
     };
     size_t i;
+    /* 045e:0b13 is the standard Xbox-One-Bluetooth ID *and* what REDMI's
+     * PC/Xbox mode clones. Only a device that calls itself REDMI keeps the
+     * redmi profile; genuine Xbox pads and third-party clones are xbox. */
+    if (dev->vendor == 0x045e && dev->product == 0x0b13) {
+        if (strstr(dev->name, "REDMI") || strstr(dev->name, "Redmi")) return "redmi";
+        return "xbox";
+    }
     for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
         if (dev->vendor == ids[i].vendor && dev->product == ids[i].product) return ids[i].profile;
     }
@@ -857,6 +872,10 @@ static void emit_axis_value(axis_role_t role, int raw) {
         value = trigger_value(b, raw);
     } else if (role == ROLE_HX || role == ROLE_HY) {
         value = raw < vmin ? vmin : (raw > vmax ? vmax : raw);
+        /* Keep the shared hat state in sync so a later BTN_DPAD_* burst can
+         * never resurrect a stale direction. */
+        if (role == ROLE_HX) bridge.hat_x = value; else bridge.hat_y = value;
+        bridge.hat_from_axis = 1;
     } else {
         int lo = b->lo, hi = b->hi;
         if (raw > b->observed_max) b->observed_max = raw;
@@ -869,12 +888,19 @@ static void emit_axis_value(axis_role_t role, int raw) {
 static void emit_dpad(int code, int value) {
     int changed = 0;
     int x = bridge.hat_x, y = bridge.hat_y;
+    /* The device is already reporting ABS_HAT0* itself; its button-style
+     * duplicates must not fight the axis path. */
+    if (bridge.hat_from_axis) return;
     switch (code) {
         case BTN_DPAD_LEFT:  x = -value; break;
         case BTN_DPAD_RIGHT: x = value; break;
         case BTN_DPAD_UP:    y = -value; break;
         case BTN_DPAD_DOWN:  y = value; break;
         default: return;
+    }
+    if (!bridge.dpad_key_logged) {
+        bridge.dpad_key_logged = 1;
+        log_line("dpad: BTN_DPAD_* reported without ABS_HAT0*, mapping to hat");
     }
     if (x != bridge.hat_x) { bridge.hat_x = x; changed = 1; }
     if (y != bridge.hat_y) { bridge.hat_y = y; changed = 1; }
@@ -911,6 +937,8 @@ static void forward_event(const struct input_event *event) {
             }
             mapped.code = (unsigned short)target;
             mapped.value = scale_value(event->code, target, event->value);
+            if (target == ABS_HAT0X) { bridge.hat_x = mapped.value; bridge.hat_from_axis = 1; }
+            if (target == ABS_HAT0Y) { bridge.hat_y = mapped.value; bridge.hat_from_axis = 1; }
             if (target == ABS_Z || target == ABS_RZ) {
                 int role = (target == ABS_Z) ? ROLE_LT : ROLE_RT;
                 axis_bind_t *b = &bridge.bind[role];
@@ -945,9 +973,9 @@ static void forward_event(const struct input_event *event) {
         }
         /* Button-style D-pads are converted for every profile, not just the
          * Switch one. Virtual keys never include BTN_DPAD_*, so without this
-         * they were silently dropped. */
-        if (!bridge.physical.has_hat &&
-            event->code >= BTN_DPAD_UP && event->code <= BTN_DPAD_RIGHT) {
+         * they were silently dropped. Devices that do drive ABS_HAT0* are
+         * opted out inside emit_dpad() once the first hat event arrives. */
+        if (event->code >= BTN_DPAD_UP && event->code <= BTN_DPAD_RIGHT) {
             emit_dpad(event->code, event->value);
             return;
         }
@@ -1120,9 +1148,15 @@ static int open_physical(void) {
     describe_bindings();
     bridge.hat_x = 0;
     bridge.hat_y = 0;
+    bridge.hat_from_axis = 0;
+    bridge.dpad_key_logged = 0;
     log_line("connected %s (%s, %04x:%04x) profile=%s",
              bridge.physical.name, bridge.physical.path,
              bridge.physical.vendor, bridge.physical.product, bridge.profile.name);
+    if (strstr(bridge.physical.name, "Xbox") || strstr(bridge.physical.name, "X-Box")) {
+        log_line("hint: this pad already reports an Xbox name; if the game sees it "
+                 "without the bridge, stop the bridge to avoid a duplicate device");
+    }
     write_status("running");
     return 0;
 }

@@ -17,6 +17,8 @@
 
 > 上表均已真机复验通过：虚拟设备被系统识别为 `GAMEPAD`，游戏正常出现「切换控制模式」。X5 Lite 需在桥启动后**完全退出星铁再重进**（游戏通常只在启动时枚举手柄）。其余手柄未逐一实测，遇到问题请附 `--list` 输出提 issue。
 
+> 飞智冰原狼4（Direwolf 4）是特例：它的**蓝牙 XInput 档**上报 `Xbox Wireless Controller`，与星铁白名单同名，通常**先关桥直连**即可；只有**蓝牙 DInput 档**（`Flydigi Direwolf 4`）才需要本桥，`auto` 会按 Xbox 布局自动绑定。有线与 2.4G 是 `045e:028e` 的 XInput 克隆、无 HID 接口，多数机型不生成 event 节点。详见[兼容性说明](docs/COMPATIBILITY.md)第 9 节。
+
 ## 解决什么问题
 
 《崩坏：星穹铁道》基于 Unity + InControl，按**设备名 / VID:PID 白名单**匹配手柄 profile，只认 `Microsoft X-Box 360 pad`、`Xbox Wireless Controller`（`045e:028e` 等）。很多手柄在系统里是正常可用的输入设备，但上报的名称或 ID 不在白名单中，游戏就不会给出手柄模式。
