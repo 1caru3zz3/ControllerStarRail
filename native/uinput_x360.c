@@ -558,9 +558,9 @@ static void bind_axis(axis_role_t role, int src) {
          * on USB-C pads top out at a quarter of their virtual range. */
         log_line("axis %s has no absinfo, using adaptive 0..255", axis_label(src));
     }
-    /* Signed axes rest at 0, not at minimum. Treating minimum as the rest
-     * point makes a trigger report ~half pressed while untouched. */
-    if (b->lo < 0 && b->hi > 0) b->lo = 0;
+    /* Signed triggers rest at 0, not at minimum. Sticks must keep their full
+     * signed range so a resting value of 0 maps to the virtual axis center. */
+    if ((role == ROLE_LT || role == ROLE_RT) && b->lo < 0 && b->hi > 0) b->lo = 0;
     b->observed_max = b->hi;
     if (b->hi - b->lo <= 1) b->digital = 1;
 }
