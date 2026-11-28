@@ -89,6 +89,8 @@
 | 现象 | 可能原因 | 处理 |
 | --- | --- | --- |
 | Shizuku 灯灰 | 未激活 / 未授权；无 root 重启后未重启 | 激活并授权；重启后重新启动一次 Shizuku |
+| Shizuku 已授权但连接失败 | UserService 绑定超时、服务重启或旧版绑定状态未恢复 | 0.4.3 起会自动重试；点击「Shizuku 服务未连接」手动重连，仍失败则重启 Shizuku 后重试 |
+| 覆盖安装提示签名冲突 | 安装包未使用项目兼容签名 | 使用正式发布的同签名包；不要混用 CI 或未设置 `CSR_DEBUG_KEYSTORE` 的本地测试包，卸载重装会重置 Shizuku 授权 |
 | 桥进程灯灰 | `/dev/uinput` 不可用、ABI 二进制缺失、单例冲突 | 看日志；确认内核支持 uinput；`--stop` 后重试；确认 `assets/bin/<abi>/` 有二进制 |
 | 物理手柄灯灰 | 未切 PC/Xbox 模式、未配对、被排除为触屏/传感器 | 重新配对并切模式；用 `--list` 确认被判定为手柄 |
 | 虚拟设备灯灰 | uinput 创建失败、权限不足 | 确认经 Shizuku shell 执行；检查 status 的 `last_error` |

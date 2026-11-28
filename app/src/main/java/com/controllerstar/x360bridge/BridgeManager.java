@@ -6,8 +6,11 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.RemoteException;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -27,6 +30,11 @@ import rikka.shizuku.Shizuku;
  */
 public final class BridgeManager {
     public static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
+    private static final String TAG = "X360Bridge";
+    private static final int PERMISSION_REQUEST_CODE = 1001;
+    private static final int MAX_BIND_ATTEMPTS = 3;
+    private static final long BIND_TIMEOUT_MILLIS = 8000L;
+    private static final long BIND_RETRY_DELAY_MILLIS = 1500L;
     public static final String BINARY = "/data/local/tmp/x360bridge";
     public static final String PREFIX = BINARY;
     public static final String STATUS_FILE = PREFIX + ".status";
@@ -91,29 +99,78 @@ public final class BridgeManager {
     private final Context app;
     private final SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private IX360Service service;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile IX360Service service;
+    private volatile String connectionError = "";
     private Shizuku.UserServiceArgs serviceArgs;
     private boolean binding;
+    private boolean permissionRequesting;
     private boolean permissionListenerAdded;
+    private int bindAttempts;
+    private int connectionGeneration;
 
-    private final Shizuku.OnBinderReceivedListener binderListener = this::connect;
-    private final Shizuku.OnBinderDeadListener binderDeadListener = () -> service = null;
+    private final Shizuku.OnBinderReceivedListener binderListener = () -> {
+        synchronized (this) {
+            service = null;
+            binding = false;
+            permissionRequesting = false;
+            bindAttempts = 0;
+            connectionError = "";
+            connectionGeneration++;
+        }
+        connect();
+    };
+    private final Shizuku.OnBinderDeadListener binderDeadListener = () -> {
+        synchronized (this) {
+            service = null;
+            binding = false;
+            permissionRequesting = false;
+            bindAttempts = 0;
+            connectionError = "Shizuku 服务已断开";
+            connectionGeneration++;
+        }
+    };
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
             (requestCode, grantResult) -> {
-                if (grantResult == PackageManager.PERMISSION_GRANTED) connect();
+                if (requestCode != PERMISSION_REQUEST_CODE) return;
+                synchronized (this) {
+                    permissionRequesting = false;
+                    bindAttempts = 0;
+                    if (grantResult != PackageManager.PERMISSION_GRANTED) {
+                        connectionError = "Shizuku 授权被拒绝";
+                        connectionGeneration++;
+                        return;
+                    }
+                    connectionError = "";
+                }
+                connect();
             };
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            service = IX360Service.Stub.asInterface(binder);
-            binding = false;
+            synchronized (BridgeManager.this) {
+                service = IX360Service.Stub.asInterface(binder);
+                binding = false;
+                bindAttempts = 0;
+                connectionError = "";
+                connectionGeneration++;
+            }
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            service = null;
-            binding = false;
+            onUserServiceLost("Shizuku 服务连接已断开");
+        }
+
+        @Override
+        public void onBindingDied(ComponentName name) {
+            onUserServiceLost("Shizuku 服务绑定已失效");
+        }
+
+        @Override
+        public void onNullBinding(ComponentName name) {
+            onUserServiceLost("Shizuku 返回了空的服务绑定");
         }
     };
 
@@ -135,7 +192,13 @@ public final class BridgeManager {
     }
 
     public boolean isShizukuReady() {
-        return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        try {
+            return Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to check Shizuku permission", e);
+            return false;
+        }
     }
 
     public boolean isShizukuRunning() {
@@ -152,27 +215,125 @@ public final class BridgeManager {
     }
 
     public void connect() {
-        if (!Shizuku.pingBinder()) { service = null; return; }
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(1001);
-            return;
+        synchronized (this) {
+            if (!binding && service == null) {
+                bindAttempts = 0;
+                connectionGeneration++;
+            }
+            connectLocked();
         }
-        if (service != null || binding) return;
-        if (serviceArgs == null) {
-            serviceArgs = new Shizuku.UserServiceArgs(
-                    new ComponentName(app, X360Service.class))
-                    .daemon(false)
-                    .processNameSuffix("x360")
-                    .debuggable(false)
-                    .version(1)
-                    .tag("x360bridge");
+    }
+
+    public void retryConnection() {
+        synchronized (this) {
+            service = null;
+            binding = false;
+            permissionRequesting = false;
+            bindAttempts = 0;
+            connectionError = "";
+            connectionGeneration++;
+            unbindUserServiceLocked();
         }
-        binding = true;
-        Shizuku.bindUserService(serviceArgs, connection);
+        connect();
+    }
+
+    private void connectLocked() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                service = null;
+                binding = false;
+                permissionRequesting = false;
+                connectionError = "Shizuku 服务未运行";
+                return;
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                service = null;
+                binding = false;
+                if (permissionRequesting) return;
+                permissionRequesting = true;
+                connectionError = "";
+                Shizuku.requestPermission(PERMISSION_REQUEST_CODE);
+                return;
+            }
+            permissionRequesting = false;
+            if (service != null || binding) return;
+            if (bindAttempts >= MAX_BIND_ATTEMPTS) return;
+            if (serviceArgs == null) {
+                serviceArgs = new Shizuku.UserServiceArgs(
+                        new ComponentName(app, X360Service.class))
+                        .daemon(false)
+                        .processNameSuffix("x360")
+                        .debuggable(false)
+                        .version(1)
+                        .tag("x360bridge");
+            }
+            binding = true;
+            bindAttempts++;
+            connectionError = "";
+            final int generation = ++connectionGeneration;
+            Shizuku.bindUserService(serviceArgs, connection);
+            handler.postDelayed(() -> onBindTimeout(generation), BIND_TIMEOUT_MILLIS);
+        } catch (RuntimeException e) {
+            onConnectFailureLocked("Shizuku 连接请求失败", e);
+        }
+    }
+
+    private void onBindTimeout(int generation) {
+        synchronized (this) {
+            if (generation != connectionGeneration || !binding || service != null) return;
+            binding = false;
+            connectionError = "Shizuku 服务绑定超时";
+            Log.w(TAG, connectionError + " (attempt " + bindAttempts + ")");
+            unbindUserServiceLocked();
+            scheduleRetryLocked(generation);
+        }
+    }
+
+    private void onUserServiceLost(String message) {
+        synchronized (this) {
+            service = null;
+            binding = false;
+            connectionError = message;
+            int generation = ++connectionGeneration;
+            Log.w(TAG, message);
+            scheduleRetryLocked(generation);
+        }
+    }
+
+    private void onConnectFailureLocked(String message, RuntimeException error) {
+        binding = false;
+        permissionRequesting = false;
+        connectionError = message + "：" + error.getClass().getSimpleName();
+        int generation = ++connectionGeneration;
+        Log.e(TAG, connectionError, error);
+        if (bindAttempts > 0) scheduleRetryLocked(generation);
+    }
+
+    private void scheduleRetryLocked(int generation) {
+        if (generation != connectionGeneration || bindAttempts >= MAX_BIND_ATTEMPTS) return;
+        handler.postDelayed(() -> {
+            synchronized (BridgeManager.this) {
+                if (generation != connectionGeneration || service != null || binding) return;
+                connectLocked();
+            }
+        }, BIND_RETRY_DELAY_MILLIS);
+    }
+
+    private void unbindUserServiceLocked() {
+        if (serviceArgs == null) return;
+        try {
+            Shizuku.unbindUserService(serviceArgs, connection, false);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to unbind stale Shizuku user service", e);
+        }
     }
 
     public boolean isServiceConnected() {
         return service != null;
+    }
+
+    public String getConnectionError() {
+        return connectionError;
     }
 
     public void execAsync(final String command, final Callback callback) {
@@ -208,7 +369,9 @@ public final class BridgeManager {
             current = service;
         }
         if (current == null) {
-            return "ERROR: Shizuku 服务未就绪，请确认 Shizuku 已启动并已授权本应用";
+            String detail = connectionError;
+            return "ERROR: Shizuku 服务未就绪"
+                    + (detail.isEmpty() ? "，请确认 Shizuku 已启动并已授权本应用" : "：" + detail);
         }
         try {
             return current.exec(command);

@@ -413,9 +413,13 @@ public class MainActivity extends Activity {
     private void showShizukuPrompt() {
         if (isFinishing()) return;
         if (manager.isShizukuReady()) {
-            manager.connect();
+            if (manager.isServiceConnected()) {
+                toast("Shizuku 已连接");
+            } else {
+                manager.retryConnection();
+                toast("正在重新连接 Shizuku 服务…");
+            }
             refresh();
-            toast("Shizuku 已启动并授权");
             return;
         }
 
@@ -437,7 +441,7 @@ public class MainActivity extends Activity {
                     .setMessage("Shizuku 已运行，但手柄桥尚未获得授权。请在接下来的系统弹窗中允许，"
                             + "授权一次后会长期记住。")
                     .setPositiveButton("申请授权", (dialog, which) -> {
-                        manager.connect();
+                        manager.retryConnection();
                         toast("请在 Shizuku 弹窗中允许授权");
                     });
         }
@@ -488,7 +492,7 @@ public class MainActivity extends Activity {
 
     private void toggle() {
         if (bridgeActionRunning) return;
-        if (!manager.isShizukuReady()) {
+        if (!manager.isShizukuReady() || !manager.isServiceConnected()) {
             showShizukuPrompt();
             refresh();
             return;
@@ -567,11 +571,15 @@ public class MainActivity extends Activity {
         boolean binder = manager.isShizukuRunning();
         boolean authorized = manager.isShizukuReady();
         boolean ready = authorized && manager.isServiceConnected();
+        String connectionError = manager.getConnectionError();
         setLamp(lampShizuku, ready ? COLOR_OK : (binder ? COLOR_WARN : COLOR_IDLE));
         valueShizuku.setText(ready ? "已连接" : binder
-                ? (authorized ? "连接中" : "待授权")
+                ? (authorized ? (connectionError.isEmpty() ? "连接中" : "连接失败") : "待授权")
                 : (manager.isShizukuInstalled() ? "已安装未启动" : "未安装"));
-        shizukuHelp.setVisibility(authorized ? View.GONE : View.VISIBLE);
+        shizukuHelp.setText(authorized && !ready
+                ? "Shizuku 服务未连接，点这里重试"
+                : "Shizuku 未就绪？点这里检查、安装、启动或授权");
+        shizukuHelp.setVisibility(ready ? View.GONE : View.VISIBLE);
 
         boolean running = status.running();
         int detected = Math.max(0, deviceRows.size() - 1);
@@ -598,6 +606,10 @@ public class MainActivity extends Activity {
                     + " 秒 · 方案 " + status.profile + manualHint);
         } else if (!authorized) {
             summary.setText("先完成第 1 步：安装、启动并授权 Shizuku");
+        } else if (!ready) {
+            summary.setText(connectionError.isEmpty()
+                    ? "Shizuku 已授权，正在连接服务"
+                    : connectionError + "。点击上方链接重试");
         } else if (detected == 0) {
             summary.setText("Shizuku 已就绪。下一步连接手柄，然后重新检测");
         } else {
@@ -605,7 +617,7 @@ public class MainActivity extends Activity {
         }
 
         if (!bridgeActionRunning) {
-            mainButton.setText(running ? "停止手柄桥" : !authorized
+            mainButton.setText(running ? "停止手柄桥" : !ready
                     ? "① 检查并连接 Shizuku" : detected == 0 ? "② 检测手柄" : "③ 启动手柄桥");
             paintButton(mainButton, running ? COLOR_DANGER : COLOR_PRIMARY);
         }

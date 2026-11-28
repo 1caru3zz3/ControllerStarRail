@@ -51,6 +51,7 @@ ANDROID_NDK_HOME=/path/to/ndk bash scripts/build-native.sh   # 改动 C 源码�
 
 提交前请确认：
 
+- 用于覆盖升级的发布包必须设置 `CSR_DEBUG_KEYSTORE`，复用与旧版兼容的固定 debug 密钥；未设置时产出的 APK 只能用于构建验证，不能发布。禁止把密钥文件或路径提交到仓库。
 - 三种 ABI（`arm64-v8a` / `armeabi-v7a` / `x86_64`）的 `assets/bin/<abi>/uinput_x360` 均产出。
 - `--list` 能枚举手柄、`--detach` 能常驻、`--stop` 能终止、status JSON 字段完整。
 - 在目标设备上走一遍 README「快速开始」，确认游戏出现「切换控制模式」。
