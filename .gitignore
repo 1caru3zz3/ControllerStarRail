@@ -28,6 +28,10 @@ keystore.properties
 *.tmp
 *.swp
 
+# Python regression-test caches
+__pycache__/
+*.py[cod]
+
 # Shipped release APKs, kept in the repository for direct download
 !releases/
 !releases/*.apk

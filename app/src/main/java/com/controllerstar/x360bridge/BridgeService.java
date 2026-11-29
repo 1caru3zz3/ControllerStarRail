@@ -49,8 +49,10 @@ public class BridgeService extends Service {
         final String task = action;
         new Thread(() -> {
             try {
+                DiagnosticLog.record(this, "SERVICE", "执行操作：" + task);
                 runTask(task);
             } catch (Exception e) {
+                DiagnosticLog.record(this, "SERVICE", "操作异常：" + e);
                 showNotification("操作失败：" + e.getMessage(), false);
             } finally {
                 working = false;
@@ -82,8 +84,11 @@ public class BridgeService extends Service {
             return;
         }
         String result = manager.execSync(command);
+        DiagnosticLog.record(this, "COMMAND", command + "\n" + result);
         sleep(1200);
         BridgeManager.Status status = readStatus(manager);
+        DiagnosticLog.record(this, "STATUS", "running=" + status.running()
+                + ", state=" + status.state + ", physical=" + status.physical);
         if (status.running() && manager.isCloseOverlay()) {
             manager.execSync(manager.buildOverlayCommand());
         }

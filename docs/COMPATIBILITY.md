@@ -187,7 +187,7 @@ REDMI 手柄仅蓝牙连接（官方视频未见 USB 接口），恰好满足原
 1. 切 DInput（蓝灯）配对后执行 `--list`，确认能看到该设备、`hat=1`、`profile=xbox`。
 2. `getevent -pl` 核对轴表；`--list` 的 `axes=` 应包含 `X/Y/RX/RY/Z/RZ` 之一组。
 3. 启动桥看日志 `bind ...` 表，推摇杆 / 按扳机核对 `LX/LY/RX/RY/LT/RT` 方向与量程。
-4. 若方向键无反应，日志会打印 `dpad: BTN_DPAD_* reported without ABS_HAT0*`——该型号只上报按键式十字键，0.4.1 起会自动转成 hat。
+4. 若方向键无反应，日志会打印 `dpad: mapping BTN_DPAD_* to hat`——该型号使用按键式十字键，0.4.1 起会自动转成 hat；0.4.4 起 HAT 轴与按键混合上报时也不会再吞掉松开事件。
 5. 蓝牙 XInput 档（白灯）**先不要开桥**：名字已在白名单内，开桥只会多出一个虚拟手柄。
 
 > 本节依据飞智官方帮助中心的连接教程与快捷键表，以及 LKML 上 2026-09 的 `xpad` 补丁，**尚未真机复验**。实测后请按 [第 5 节](#5-提交新手柄的-getevent-信息) 反馈 `--list` 与 `getevent -pl` 输出。

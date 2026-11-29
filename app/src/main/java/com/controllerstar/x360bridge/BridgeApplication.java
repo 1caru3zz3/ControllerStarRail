@@ -7,6 +7,7 @@ public class BridgeApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        DiagnosticLog.record(this, "APP", "应用进程启动");
         BridgeManager.get(this);
     }
 }

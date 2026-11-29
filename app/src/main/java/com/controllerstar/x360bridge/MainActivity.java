@@ -3,6 +3,7 @@ package com.controllerstar.x360bridge;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -25,7 +26,11 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -51,8 +56,13 @@ public class MainActivity extends Activity {
     private View lampShizuku, lampBridge, lampPhysical, lampVirtual;
     private TextView valueShizuku, valueBridge, valuePhysical, valueVirtual;
     private TextView summary, logView, logTitle, shizukuHelp;
-    private Button mainButton;
+    private Button mainButton, saveLogButton, shareLogButton;
     private LinearLayout deviceContainer;
+    private boolean diagnosticExportRunning;
+    private File pendingDiagnostic;
+    private String lastPersistentLog = "";
+    private long lastPersistentLogAt;
+    private static final int REQUEST_SAVE_DIAGNOSTIC = 1003;
 
     private final Runnable refreshTask = new Runnable() {
         @Override
@@ -271,6 +281,17 @@ public class MainActivity extends Activity {
             logTitle.setText(logExpanded ? "▾ 运行日志" : "▸ 运行日志");
         });
         logCard.addView(logTitle);
+        TextView logHint = text("遇到问题时可导出诊断日志，包含版本、设备、设置、连接状态和 native 日志；仅保存在本机，分享前可先检查。",
+                12, COLOR_MUTED, false);
+        logHint.setPadding(0, dp(8), 0, dp(4));
+        logCard.addView(logHint);
+        LinearLayout logActions = new LinearLayout(this);
+        logActions.setOrientation(LinearLayout.HORIZONTAL);
+        saveLogButton = smallButton("保存诊断日志", v -> exportDiagnostics(false));
+        shareLogButton = smallButton("分享诊断日志", v -> exportDiagnostics(true));
+        logActions.addView(saveLogButton, weighted());
+        logActions.addView(shareLogButton, weighted());
+        logCard.addView(logActions);
         logView = text("", 12, COLOR_TEXT, false);
         logView.setTypeface(Typeface.MONOSPACE);
         logView.setPadding(0, dp(8), 0, 0);
@@ -634,6 +655,107 @@ public class MainActivity extends Activity {
         String merged = logView.getText().toString() + "\n" + message;
         if (merged.length() > 12000) merged = merged.substring(merged.length() - 12000);
         logView.setText(merged);
+        long now = System.currentTimeMillis();
+        if (!message.equals(lastPersistentLog) || now - lastPersistentLogAt >= 60000L) {
+            DiagnosticLog.record(this, "APP", message);
+            lastPersistentLog = message;
+            lastPersistentLogAt = now;
+        }
+    }
+
+    private void exportDiagnostics(boolean share) {
+        if (diagnosticExportRunning) return;
+        diagnosticExportRunning = true;
+        saveLogButton.setEnabled(false);
+        shareLogButton.setEnabled(false);
+        toast("正在生成诊断日志…");
+        DiagnosticLog.record(this, "REPORT", share ? "用户请求分享诊断日志" : "用户请求保存诊断日志");
+        final BridgeManager.Status statusSnapshot = status;
+        final String devicesSnapshot = deviceListCache;
+        manager.execAsync(manager.buildDiagnosticsCommand(), nativeResult ->
+                new Thread(() -> {
+                    try {
+                        File report = DiagnosticLog.writeReport(getApplicationContext(), manager,
+                                statusSnapshot, devicesSnapshot, nativeResult);
+                        runOnUiThread(() -> {
+                            pendingDiagnostic = report;
+                            diagnosticExportRunning = false;
+                            saveLogButton.setEnabled(true);
+                            shareLogButton.setEnabled(true);
+                            if (share) shareDiagnostic(report); else saveDiagnostic(report);
+                        });
+                    } catch (Exception e) {
+                        DiagnosticLog.record(getApplicationContext(), "REPORT", "生成失败：" + e);
+                        runOnUiThread(() -> {
+                            diagnosticExportRunning = false;
+                            saveLogButton.setEnabled(true);
+                            shareLogButton.setEnabled(true);
+                            toast("生成日志失败：" + e.getMessage());
+                        });
+                    }
+                }, "x360bridge-diagnostic").start());
+    }
+
+    private void shareDiagnostic(File report) {
+        android.net.Uri uri = DiagnosticProvider.uriFor(this, report);
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "ControllerStarRail 0.4.4 诊断日志")
+                .putExtra(Intent.EXTRA_TEXT, "请附上异常现象与复现步骤。")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newUri(getContentResolver(), "诊断日志", uri));
+        Intent chooser = Intent.createChooser(send, "分享诊断日志")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(chooser);
+            toast("请选择反馈工具或联系人");
+        } catch (ActivityNotFoundException e) {
+            toast("没有可分享日志的应用，可改用保存到设备");
+        }
+    }
+
+    private void saveDiagnostic(File report) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, report.getName());
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_DIAGNOSTIC);
+        } catch (ActivityNotFoundException e) {
+            toast("系统文件保存界面不可用，请改用分享日志");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SAVE_DIAGNOSTIC) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null
+                || pendingDiagnostic == null) {
+            pendingDiagnostic = null;
+            return;
+        }
+        final File source = pendingDiagnostic;
+        final android.net.Uri target = data.getData();
+        pendingDiagnostic = null;
+        toast("正在保存日志…");
+        new Thread(() -> {
+            String error = null;
+            try (InputStream in = new FileInputStream(source);
+                 OutputStream out = getContentResolver().openOutputStream(target, "w")) {
+                if (out == null) throw new IOException("无法打开目标文件");
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                out.flush();
+            } catch (Exception e) {
+                error = e.getMessage();
+                DiagnosticLog.record(getApplicationContext(), "REPORT", "保存失败：" + e);
+            }
+            final String failure = error;
+            runOnUiThread(() -> toast(failure == null ? "诊断日志已保存" : "保存失败：" + failure));
+        }, "x360bridge-save-log").start();
     }
 
     private void refreshDevices() {

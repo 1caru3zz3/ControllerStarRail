@@ -71,7 +71,7 @@ flowchart LR
 未绑定的轴直接丢弃（不再 passthrough 猜测）
 ```
 
-`--config` 的 `axis` 规则可覆盖任意角色绑定；`--legacy-mapping` 可回退旧轴表。按键式扳机 `BTN_TL2` / `BTN_TR2` 在没有对应轴时转成 `ABS_Z` / `ABS_RZ`；按钮式十字键对所有 Profile 都转成 `ABS_HAT0X/Y`。启动日志会打印完整绑定表，是排查错位的第一入口。
+`--config` 的 `axis` 规则可覆盖任意角色绑定；`--legacy-mapping` 可回退旧轴表。按键式扳机 `BTN_TL2` / `BTN_TR2` 在没有对应轴时转成 `ABS_Z` / `ABS_RZ`；按钮式十字键对所有 Profile 都转成 `ABS_HAT0X/Y`，四方向独立记录状态，HAT 轴与按键混合上报时也始终处理松开事件。收到 `SYN_DROPPED` 后会重新读取物理按键和轴的当前状态，避免丢失释放事件导致持续输入。启动日志会打印完整绑定表，是排查错位的第一入口。
 
 ## 6. 常驻与开机自启时序
 

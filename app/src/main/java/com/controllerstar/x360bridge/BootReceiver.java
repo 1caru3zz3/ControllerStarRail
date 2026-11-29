@@ -15,6 +15,7 @@ public class BootReceiver extends BroadcastReceiver {
                 !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) &&
                 !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
         if (!BridgeManager.get(context).isAutostart()) return;
+        DiagnosticLog.record(context, "BOOT", "收到自动恢复广播：" + action);
 
         Intent service = new Intent(context, BridgeService.class)
                 .setAction(BridgeService.ACTION_RESTORE);

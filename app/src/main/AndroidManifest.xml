@@ -13,6 +13,8 @@
     <application
         android:name=".BridgeApplication"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="手柄桥"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -25,6 +27,12 @@
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false" />
+        <provider
+            android:name=".DiagnosticProvider"
+            android:authorities="com.controllerstar.x360bridge.diagnostics"
+            android:enabled="true"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <activity
             android:name=".MainActivity"

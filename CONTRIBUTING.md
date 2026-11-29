@@ -10,7 +10,8 @@
 - App 版本（见 CHANGELOG）、是否 root、是否连接可信 WLAN。
 - 复现步骤、期望结果与实际结果。
 - 状态卡片四路灯情况、可折叠日志、`--list` 输出、status JSON 的 `last_error`。
-- **脱敏**：不要贴真实设备 IP、配对码、无线调试端口、本地绝对路径、账号或个人信息，一律用占位符（如 `<设备地址>`、`<端口>`、`<event 节点>`）。
+- 0.4.4 及以上版本：在 App「运行日志」中点「保存诊断日志」或「分享诊断日志」，将报告附到 Issue；松开持续移动问题请注明方向键 / 摇杆及是否发生断连、休眠。
+- **脱敏**：分享前先检查诊断报告。不要贴真实设备 IP、配对码、无线调试端口、账号或个人信息；手柄名称与 `/dev/input/event*` 路径可用于排障，如仍希望隐藏请使用一致的占位符（如 `<手柄名称>`、`<event 节点>`），不要删除轴绑定与错误行。
 
 ## 2. 提交 PR
 
@@ -46,6 +47,7 @@
 ./gradlew assembleDebug          # 本地调试构建
 ./gradlew assembleRelease        # release 构建（使用 assets/bin/<abi>/ 中已提供的二进制）
 bash scripts/build.sh            # 等价封装
+python -m unittest discover -s tests -p "test_*.py" -v   # 主机端输入回归检查
 ANDROID_NDK_HOME=/path/to/ndk bash scripts/build-native.sh   # 改动 C 源码后重建三架构二进制
 ```
 

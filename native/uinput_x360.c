@@ -237,9 +237,9 @@ typedef struct {
     int key_trigger_lt;
     int key_trigger_rt;
     int hat_x, hat_y;
-    /* Set once the device drives ABS_HAT0* itself. From then on BTN_DPAD_*
-     * events are ignored, so hat-based pads keep their exact old behaviour. */
-    int hat_from_axis;
+    /* BTN_DPAD_UP/DOWN/LEFT/RIGHT are contiguous. Keep every key's state so
+     * releasing one direction cannot cancel (or stick) another direction. */
+    unsigned char dpad_keys[4];
     int dpad_key_logged;
     unsigned long long events;
     time_t started;
@@ -872,10 +872,9 @@ static void emit_axis_value(axis_role_t role, int raw) {
         value = trigger_value(b, raw);
     } else if (role == ROLE_HX || role == ROLE_HY) {
         value = raw < vmin ? vmin : (raw > vmax ? vmax : raw);
-        /* Keep the shared hat state in sync so a later BTN_DPAD_* burst can
-         * never resurrect a stale direction. */
+        /* Axis and button D-pads may be reported by the same device. Keep the
+         * shared output current, but never disable either source's releases. */
         if (role == ROLE_HX) bridge.hat_x = value; else bridge.hat_y = value;
-        bridge.hat_from_axis = 1;
     } else {
         int lo = b->lo, hi = b->hi;
         if (raw > b->observed_max) b->observed_max = raw;
@@ -887,20 +886,20 @@ static void emit_axis_value(axis_role_t role, int raw) {
 
 static void emit_dpad(int code, int value) {
     int changed = 0;
-    int x = bridge.hat_x, y = bridge.hat_y;
-    /* The device is already reporting ABS_HAT0* itself; its button-style
-     * duplicates must not fight the axis path. */
-    if (bridge.hat_from_axis) return;
-    switch (code) {
-        case BTN_DPAD_LEFT:  x = -value; break;
-        case BTN_DPAD_RIGHT: x = value; break;
-        case BTN_DPAD_UP:    y = -value; break;
-        case BTN_DPAD_DOWN:  y = value; break;
-        default: return;
-    }
+    int index = code - BTN_DPAD_UP;
+    int down = value != 0;
+    int x, y;
+    if (index < 0 || index >= (int)(sizeof(bridge.dpad_keys) / sizeof(bridge.dpad_keys[0]))) return;
+    /* EV_KEY value 2 is an autorepeat, not a larger HAT value. */
+    if (bridge.dpad_keys[index] == down) return;
+    bridge.dpad_keys[index] = down;
+    x = (bridge.dpad_keys[BTN_DPAD_RIGHT - BTN_DPAD_UP] ? 1 : 0) -
+        (bridge.dpad_keys[BTN_DPAD_LEFT - BTN_DPAD_UP] ? 1 : 0);
+    y = (bridge.dpad_keys[BTN_DPAD_DOWN - BTN_DPAD_UP] ? 1 : 0) -
+        (bridge.dpad_keys[BTN_DPAD_UP - BTN_DPAD_UP] ? 1 : 0);
     if (!bridge.dpad_key_logged) {
         bridge.dpad_key_logged = 1;
-        log_line("dpad: BTN_DPAD_* reported without ABS_HAT0*, mapping to hat");
+        log_line("dpad: mapping BTN_DPAD_* to hat");
     }
     if (x != bridge.hat_x) { bridge.hat_x = x; changed = 1; }
     if (y != bridge.hat_y) { bridge.hat_y = y; changed = 1; }
@@ -917,8 +916,19 @@ static void emit_trigger_key(axis_role_t role, int down) {
                down ? vmax : vmin);
 }
 
+static int resync_physical_state(void);
+
 static void forward_event(const struct input_event *event) {
     struct input_event mapped = *event;
+    /* SYN_DROPPED means one or more press/release or axis events were lost.
+     * Forwarding that marker cannot restore the virtual device; query the
+     * physical device's current state instead so no direction remains stuck. */
+    if (event->type == EV_SYN && event->code == SYN_DROPPED) {
+        log_line("input events dropped; resynchronizing controller state");
+        if (resync_physical_state() < 0)
+            log_line("controller state resync incomplete: %s", strerror(errno));
+        return;
+    }
     if (event->type == EV_ABS) {
         if (!bridge.opt.legacy_mapping) {
             int role = role_for_src(event->code);
@@ -937,8 +947,8 @@ static void forward_event(const struct input_event *event) {
             }
             mapped.code = (unsigned short)target;
             mapped.value = scale_value(event->code, target, event->value);
-            if (target == ABS_HAT0X) { bridge.hat_x = mapped.value; bridge.hat_from_axis = 1; }
-            if (target == ABS_HAT0Y) { bridge.hat_y = mapped.value; bridge.hat_from_axis = 1; }
+            if (target == ABS_HAT0X) bridge.hat_x = mapped.value;
+            if (target == ABS_HAT0Y) bridge.hat_y = mapped.value;
             if (target == ABS_Z || target == ABS_RZ) {
                 int role = (target == ABS_Z) ? ROLE_LT : ROLE_RT;
                 axis_bind_t *b = &bridge.bind[role];
@@ -971,10 +981,9 @@ static void forward_event(const struct input_event *event) {
                              ? ROLE_LT : ROLE_RT, event->value);
             return;
         }
-        /* Button-style D-pads are converted for every profile, not just the
-         * Switch one. Virtual keys never include BTN_DPAD_*, so without this
-         * they were silently dropped. Devices that do drive ABS_HAT0* are
-         * opted out inside emit_dpad() once the first hat event arrives. */
+        /* Convert button-style D-pads for every profile. Axis and button
+         * sources both remain live: in particular, a HAT event must never
+         * suppress a later BTN_DPAD_* release and leave movement stuck on. */
         if (event->code >= BTN_DPAD_UP && event->code <= BTN_DPAD_RIGHT) {
             emit_dpad(event->code, event->value);
             return;
@@ -992,6 +1001,59 @@ static void forward_event(const struct input_event *event) {
         return;
     }
     bridge.events++;
+}
+
+static int resync_physical_state(void) {
+    unsigned long key_bits[KEY_BITS];
+    struct input_event current;
+    size_t i;
+    int code, result = 0;
+    if (bridge.physical_fd < 0 || bridge.virtual_fd < 0) {
+        errno = ENODEV;
+        return -1;
+    }
+
+    /* Start from a safe neutral frame. This also releases button-driven
+     * triggers and HAT directions whose release event was the one dropped. */
+    for (i = 0; i < sizeof(virtual_keys) / sizeof(virtual_keys[0]); ++i)
+        emit_event(bridge.virtual_fd, EV_KEY, virtual_keys[i], 0);
+    initialize_virtual_axes(bridge.virtual_fd);
+    memset(bridge.dpad_keys, 0, sizeof(bridge.dpad_keys));
+    bridge.hat_x = 0;
+    bridge.hat_y = 0;
+
+    memset(key_bits, 0, sizeof(key_bits));
+    if (ioctl(bridge.physical_fd, EVIOCGKEY(sizeof(key_bits)), key_bits) < 0)
+        return -1;
+    memset(&current, 0, sizeof(current));
+    for (code = 0; code <= KEY_MAX; ++code) {
+        if (!has_bit(key_bits, KEY_BITS, code)) continue;
+        current.type = EV_KEY;
+        current.code = (unsigned short)code;
+        current.value = 1;
+        forward_event(&current);
+    }
+
+    /* EVIOCGABS returns the current value even when the last EV_ABS event was
+     * lost. Going through forward_event keeps normal and legacy mapping and
+     * trigger processing identical to the regular input path. */
+    current.type = EV_ABS;
+    current.value = 0;
+    for (code = 0; code <= ABS_MAX; ++code) {
+        struct input_absinfo info;
+        if (ioctl(bridge.physical_fd, EVIOCGABS(code), &info) == 0) {
+            bridge.phys_abs[code] = info;
+            bridge.abs_valid[code] = 1;
+            current.code = (unsigned short)code;
+            current.value = info.value;
+            forward_event(&current);
+        } else if (bridge.abs_valid[code]) {
+            bridge.abs_valid[code] = 0;
+            result = -1;
+        }
+    }
+    emit_event(bridge.virtual_fd, EV_SYN, SYN_REPORT, 0);
+    return result;
 }
 
 static void write_status(const char *state) {
@@ -1148,7 +1210,7 @@ static int open_physical(void) {
     describe_bindings();
     bridge.hat_x = 0;
     bridge.hat_y = 0;
-    bridge.hat_from_axis = 0;
+    memset(bridge.dpad_keys, 0, sizeof(bridge.dpad_keys));
     bridge.dpad_key_logged = 0;
     log_line("connected %s (%s, %04x:%04x) profile=%s",
              bridge.physical.name, bridge.physical.path,

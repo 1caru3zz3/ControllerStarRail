@@ -156,6 +156,7 @@ public final class BridgeManager {
                 connectionError = "";
                 connectionGeneration++;
             }
+            DiagnosticLog.record(app, "SHIZUKU", "UserService 已连接");
         }
 
         @Override
@@ -284,6 +285,7 @@ public final class BridgeManager {
             binding = false;
             connectionError = "Shizuku 服务绑定超时";
             Log.w(TAG, connectionError + " (attempt " + bindAttempts + ")");
+            DiagnosticLog.record(app, "SHIZUKU", connectionError + "，第 " + bindAttempts + " 次");
             unbindUserServiceLocked();
             scheduleRetryLocked(generation);
         }
@@ -296,6 +298,7 @@ public final class BridgeManager {
             connectionError = message;
             int generation = ++connectionGeneration;
             Log.w(TAG, message);
+            DiagnosticLog.record(app, "SHIZUKU", message);
             scheduleRetryLocked(generation);
         }
     }
@@ -306,6 +309,7 @@ public final class BridgeManager {
         connectionError = message + "：" + error.getClass().getSimpleName();
         int generation = ++connectionGeneration;
         Log.e(TAG, connectionError, error);
+        DiagnosticLog.record(app, "SHIZUKU", connectionError + "：" + error);
         if (bindAttempts > 0) scheduleRetryLocked(generation);
     }
 
@@ -465,6 +469,13 @@ public final class BridgeManager {
                 + "; if [ -f " + PID_FILE + " ] && kill -0 $(cat " + PID_FILE + ") 2>/dev/null; "
                 + "then echo alive; else echo dead; fi; echo '" + MARKER + "'"
                 + "; tail -n 40 " + LOG_FILE + " 2>/dev/null";
+    }
+
+    public String buildDiagnosticsCommand() {
+        return "echo '---STATUS_JSON---'; cat " + STATUS_FILE + " 2>/dev/null"
+                + "; echo; echo '---DEVICE_LIST---'; if [ -x " + BINARY + " ]; then "
+                + BINARY + " --list; else echo 'bridge binary missing'; fi"
+                + "; echo '---NATIVE_LOG_LAST_500---'; tail -n 500 " + LOG_FILE + " 2>/dev/null";
     }
 
     public String buildOverlayCommand() {

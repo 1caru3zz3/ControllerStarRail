@@ -53,6 +53,7 @@
 - App：「Shizuku → 手柄 → 启动桥」三步引导，Shizuku 未安装 / 未启动 / 未授权时提供对应操作；手柄列表显示连接方式、ID 与建议布局。
 - 通知栏控制与快捷设置磁贴，不打开 App 也能启停。
 - `BOOT_COMPLETED` 接收者 + 短暂前台服务轮询重试，在 Shizuku 可用后自动恢复桥。
+- **本地诊断日志**：自动记录 App、Shizuku 与桥运行事件，可保存或分享完整报告；报告包含版本、设备、设置、状态、设备扫描与 native 日志，无需网络或存储权限。
 - 三架构静态二进制（`arm64-v8a` / `armeabi-v7a` / `x86_64`），按 `Build.SUPPORTED_ABIS` 自动选择。
 - Gradle 工程 + GitHub Actions CI；不申请网络权限、不收集数据。
 
