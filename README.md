@@ -98,11 +98,19 @@
 - Shizuku 13.6.0+ 在 Android 13+ 连接「可信 WLAN」时可无 root 自动启动，满足条件即可全程自动恢复。
 - 100% 开机无感只有 root / Magisk 模块一条路，本项目不采用。
 
+### Shizuku 后台停止与授权显示
+
+- Shizuku 服务被系统停止、App 的 `UserService` 断开、Shizuku 的授权列表显示异常是三件不同的事。桥启动后可以独立运行，但 Shizuku 停止期间无法扫描、启动或停止桥。
+- App 会记录 Binder 死亡与服务断开，清理旧绑定并进行有限次数退避重连；定时状态刷新不会重置重试次数或打断连接。为兼容 Shizuku 13.6 较慢的 UserService 启动，单次等待为 35 秒；自动重连耗尽后可点首页连接提示手动重试。
+- 小米 / HyperOS 如果经常在切后台后停止 Shizuku，请按[官方启动排查说明](https://shizuku.rikka.app/guide/setup/)允许后台运行与自启动、将省电策略设为「无限制」，不要关闭开发者选项或 USB 调试；默认 USB 配置选择「不传输数据」，Android 11+ 可开启「停用 ADB 授权超时」。系统停止 Shizuku 后，本应用无法代替它重启。
+- Shizuku 13.6 在部分 HyperOS 设备上存在[服务显示运行但 UserService 无法连接](https://github.com/RikkaApps/Shizuku/issues/1171)的上游问题；若新版等待 35 秒后仍连续超时，请同时检查 Shizuku 自身日志，不能把这类进程启动失败当作本应用已能彻底修复。
+- Shizuku 在部分 HyperOS / Android 17 设备上存在[授权应用列表不显示](https://github.com/RikkaApps/Shizuku/issues/2709)的已知问题；列表为空不等于本应用未获授权。以本应用第 1 步和诊断报告中的 `authorized` / `serviceConnected` 为准，报告会同时记录 Shizuku 应用版本及服务端 API／补丁版本。
+
 ## 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
-| Shizuku 灯不亮 | 确认已安装 / 激活并授权；未 root 时重启后需重新启动一次 Shizuku；[官方仓库](https://github.com/RikkaApps/Shizuku) |
+| Shizuku 灯不亮 | 确认已安装 / 激活并授权；未 root 时重启后需重新启动一次 Shizuku；切后台后经常停止则按上方 HyperOS 后台与 ADB 设置排查 |
 | 能不能不装 Shizuku | **不能**。创建 `/dev/uinput` 虚拟设备需要 shell / root 权限，详见 [前置依赖](#前置依赖shizuku必需) |
 | 桥进程灯不亮 | 展开日志查看；确认 `/dev/uinput` 可用、对应 ABI 二进制存在 |
 | 手柄列表为空 | 确认手柄处于标准 HID 模式（有线手柄开 OTG）；用 `--list` 检查是否生成 event 节点 |

@@ -33,7 +33,9 @@ public final class BridgeManager {
     private static final String TAG = "X360Bridge";
     private static final int PERMISSION_REQUEST_CODE = 1001;
     private static final int MAX_BIND_ATTEMPTS = 3;
-    private static final long BIND_TIMEOUT_MILLIS = 8000L;
+    /* Shizuku itself allows 30 seconds for a UserService to start. A shorter
+     * client timeout can unbind a slow 13.6 service just before it connects. */
+    private static final long BIND_TIMEOUT_MILLIS = 35000L;
     private static final long BIND_RETRY_DELAY_MILLIS = 1500L;
     public static final String BINARY = "/data/local/tmp/x360bridge";
     public static final String PREFIX = BINARY;
@@ -104,6 +106,7 @@ public final class BridgeManager {
     private volatile String connectionError = "";
     private Shizuku.UserServiceArgs serviceArgs;
     private boolean binding;
+    private boolean retryScheduled;
     private boolean permissionRequesting;
     private boolean permissionListenerAdded;
     private int bindAttempts;
@@ -113,6 +116,7 @@ public final class BridgeManager {
         synchronized (this) {
             service = null;
             binding = false;
+            retryScheduled = false;
             permissionRequesting = false;
             bindAttempts = 0;
             connectionError = "";
@@ -120,21 +124,13 @@ public final class BridgeManager {
         }
         connect();
     };
-    private final Shizuku.OnBinderDeadListener binderDeadListener = () -> {
-        synchronized (this) {
-            service = null;
-            binding = false;
-            permissionRequesting = false;
-            bindAttempts = 0;
-            connectionError = "Shizuku 服务已断开";
-            connectionGeneration++;
-        }
-    };
+    private final Shizuku.OnBinderDeadListener binderDeadListener = this::onShizukuBinderDead;
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
             (requestCode, grantResult) -> {
                 if (requestCode != PERMISSION_REQUEST_CODE) return;
                 synchronized (this) {
                     permissionRequesting = false;
+                    retryScheduled = false;
                     bindAttempts = 0;
                     if (grantResult != PackageManager.PERMISSION_GRANTED) {
                         connectionError = "Shizuku 授权被拒绝";
@@ -149,9 +145,14 @@ public final class BridgeManager {
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (binder == null || !binder.pingBinder()) {
+                onUserServiceLost("Shizuku 返回了无效的服务 Binder");
+                return;
+            }
             synchronized (BridgeManager.this) {
                 service = IX360Service.Stub.asInterface(binder);
                 binding = false;
+                retryScheduled = false;
                 bindAttempts = 0;
                 connectionError = "";
                 connectionGeneration++;
@@ -215,12 +216,36 @@ public final class BridgeManager {
         }
     }
 
+    public String getShizukuVersion() {
+        try {
+            android.content.pm.PackageInfo info =
+                    app.getPackageManager().getPackageInfo(SHIZUKU_PACKAGE, 0);
+            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+            return info.versionName + " (" + versionCode + ")";
+        } catch (PackageManager.NameNotFoundException e) {
+            return "not installed";
+        } catch (RuntimeException e) {
+            return "unknown";
+        }
+    }
+
+    public String getShizukuServerDetails() {
+        if (!Shizuku.pingBinder()) return "unavailable";
+        try {
+            return "api=" + Shizuku.getVersion()
+                    + ", patch=" + Shizuku.getServerPatchVersion()
+                    + ", uid=" + Shizuku.getUid();
+        } catch (RuntimeException e) {
+            return "unknown";
+        }
+    }
+
     public void connect() {
         synchronized (this) {
-            if (!binding && service == null) {
-                bindAttempts = 0;
-                connectionGeneration++;
-            }
+            /* Periodic status refreshes also call connect(). They must not reset
+             * the retry budget or invalidate a delayed retry; only a fresh
+             * Binder, a successful connection or an explicit retry may do so. */
             connectLocked();
         }
     }
@@ -229,6 +254,7 @@ public final class BridgeManager {
         synchronized (this) {
             service = null;
             binding = false;
+            retryScheduled = false;
             permissionRequesting = false;
             bindAttempts = 0;
             connectionError = "";
@@ -240,6 +266,9 @@ public final class BridgeManager {
 
     private void connectLocked() {
         try {
+            /* A passive refresh must wait for the scheduled backoff. The delayed
+             * task clears this flag immediately before calling connectLocked. */
+            if (retryScheduled) return;
             if (!Shizuku.pingBinder()) {
                 service = null;
                 binding = false;
@@ -291,6 +320,25 @@ public final class BridgeManager {
         }
     }
 
+    private void onShizukuBinderDead() {
+        synchronized (this) {
+            service = null;
+            binding = false;
+            retryScheduled = false;
+            permissionRequesting = false;
+            bindAttempts = 0;
+            connectionError = "Shizuku 服务已断开";
+            connectionGeneration++;
+            unbindUserServiceLocked();
+        }
+        /* A dead Shizuku binder cannot be restarted by this app. Record the
+         * actual event and wait for OnBinderReceivedListener after the user or
+         * Shizuku itself starts the service again. */
+        Log.w(TAG, "Shizuku binder died; waiting for the service to restart");
+        DiagnosticLog.record(app, "SHIZUKU",
+                "Shizuku Binder 已死亡，服务可能已被系统停止；等待服务恢复");
+    }
+
     private void onUserServiceLost(String message) {
         synchronized (this) {
             service = null;
@@ -299,6 +347,9 @@ public final class BridgeManager {
             int generation = ++connectionGeneration;
             Log.w(TAG, message);
             DiagnosticLog.record(app, "SHIZUKU", message);
+            /* Drop the old ServiceConnection before retrying. Otherwise a dead
+             * or null binding can remain attached alongside the next attempt. */
+            unbindUserServiceLocked();
             scheduleRetryLocked(generation);
         }
     }
@@ -310,17 +361,23 @@ public final class BridgeManager {
         int generation = ++connectionGeneration;
         Log.e(TAG, connectionError, error);
         DiagnosticLog.record(app, "SHIZUKU", connectionError + "：" + error);
+        unbindUserServiceLocked();
         if (bindAttempts > 0) scheduleRetryLocked(generation);
     }
 
     private void scheduleRetryLocked(int generation) {
         if (generation != connectionGeneration || bindAttempts >= MAX_BIND_ATTEMPTS) return;
+        int completedAttempts = Math.max(0, bindAttempts - 1);
+        long delay = BIND_RETRY_DELAY_MILLIS * (1L << Math.min(completedAttempts, 2));
+        retryScheduled = true;
+        DiagnosticLog.record(app, "SHIZUKU", "将在 " + delay + " ms 后重试 UserService 连接");
         handler.postDelayed(() -> {
             synchronized (BridgeManager.this) {
                 if (generation != connectionGeneration || service != null || binding) return;
+                retryScheduled = false;
                 connectLocked();
             }
-        }, BIND_RETRY_DELAY_MILLIS);
+        }, delay);
     }
 
     private void unbindUserServiceLocked() {
@@ -334,6 +391,10 @@ public final class BridgeManager {
 
     public boolean isServiceConnected() {
         return service != null;
+    }
+
+    public boolean isServiceConnecting() {
+        return binding;
     }
 
     public String getConnectionError() {
@@ -380,8 +441,8 @@ public final class BridgeManager {
         try {
             return current.exec(command);
         } catch (RemoteException e) {
-            service = null;
-            return "ERROR: " + e;
+            onUserServiceLost("Shizuku 远程调用失败：" + e.getClass().getSimpleName());
+            return "ERROR: Shizuku 服务连接已断开，正在尝试重连：" + e;
         }
     }
 

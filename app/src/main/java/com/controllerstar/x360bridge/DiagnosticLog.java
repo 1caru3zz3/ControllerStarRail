@@ -80,6 +80,8 @@ final class DiagnosticLog {
         text.append("ABI: ").append(join(Build.SUPPORTED_ABIS)).append("\n\n");
 
         text.append("[Shizuku]\ninstalled=").append(manager.isShizukuInstalled())
+                .append("\nversion=").append(manager.getShizukuVersion())
+                .append("\nserver=").append(manager.getShizukuServerDetails())
                 .append("\nrunning=").append(manager.isShizukuRunning())
                 .append("\nauthorized=").append(manager.isShizukuReady())
                 .append("\nserviceConnected=").append(manager.isServiceConnected())

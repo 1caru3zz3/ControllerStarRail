@@ -454,9 +454,11 @@ public class MainActivity extends Activity {
         if (manager.isShizukuReady()) {
             if (manager.isServiceConnected()) {
                 toast("Shizuku 已连接");
+            } else if (manager.isServiceConnecting()) {
+                toast("UserService 正在连接，请最多等待约 35 秒");
             } else {
                 manager.retryConnection();
-                toast("正在重新连接 Shizuku 服务…");
+                toast("正在重新连接 Shizuku 服务，请稍候…");
             }
             refresh();
             return;
@@ -473,7 +475,11 @@ public class MainActivity extends Activity {
             builder.setTitle("需要启动 Shizuku")
                     .setMessage("已检测到 Shizuku，但它的服务尚未运行。请打开 Shizuku，"
                             + "按其界面指引完成「启动」。未 root 设备通常需要无线调试；"
-                            + "启动成功后返回本应用。\n\n仅安装 Shizuku 而不启动服务，手柄桥仍无法工作。")
+                            + "启动成功后返回本应用。\n\n如果切到后台后经常停止，小米 / HyperOS 请在系统设置中"
+                            + "允许 Shizuku 自启动和后台运行，将省电策略设为「无限制」；不要关闭开发者选项或 "
+                            + "USB 调试，默认 USB 配置选择「不传输数据」。Android 11+ 可开启「停用 ADB 授权超时」。"
+                            + "系统停止 Shizuku 后，本应用无法代替它重启。\n\n"
+                            + "仅安装 Shizuku 而不启动服务，手柄桥仍无法工作。")
                     .setPositiveButton("打开 Shizuku", (dialog, which) -> launchShizuku());
         } else {
             builder.setTitle("需要授权 Shizuku")
@@ -593,6 +599,11 @@ public class MainActivity extends Activity {
     /** A manual tap must never be swallowed by the 3s auto-refresh in flight. */
     private void refresh(boolean manual) {
         if (!manual && refreshing) return;
+        if (!manager.isServiceConnected() && manager.isServiceConnecting()) {
+            updateStatusUi();
+            if (manual) toast("UserService 正在连接，请最多等待约 35 秒");
+            return;
+        }
         refreshing = true;
         manager.execAsync(manager.buildStatusCommand(), result -> {
             refreshing = false;
@@ -616,7 +627,9 @@ public class MainActivity extends Activity {
                 ? (authorized ? (connectionError.isEmpty() ? "连接中" : "连接失败") : "待授权")
                 : (manager.isShizukuInstalled() ? "已安装未启动" : "未安装"));
         shizukuHelp.setText(authorized && !ready
-                ? "Shizuku 服务未连接，点这里重试"
+                ? (manager.isServiceConnecting()
+                        ? "Shizuku UserService 连接中，最长等待约 35 秒"
+                        : "Shizuku 服务未连接，点这里重试")
                 : "Shizuku 未就绪？点这里检查、安装、启动或授权");
         shizukuHelp.setVisibility(ready ? View.GONE : View.VISIBLE);
 
@@ -662,7 +675,7 @@ public class MainActivity extends Activity {
         }
         if (status.log != null && !status.log.isEmpty()) logView.setText(status.log);
 
-        if (authorized && System.currentTimeMillis() - lastDeviceListAttempt > 10000L) {
+        if (ready && System.currentTimeMillis() - lastDeviceListAttempt > 10000L) {
             lastDeviceListAttempt = System.currentTimeMillis();
             handler.post(() -> refreshDevices(false));
         }
@@ -788,7 +801,7 @@ public class MainActivity extends Activity {
 
     private void refreshDevices(boolean showToast) {
         lastDeviceListAttempt = System.currentTimeMillis();
-        if (!manager.isShizukuReady()) {
+        if (!manager.isShizukuReady() || !manager.isServiceConnected()) {
             if (showToast) showShizukuPrompt();
             updateStatusUi();
             return;
