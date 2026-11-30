@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private String lastPersistentLog = "";
     private long lastPersistentLogAt;
     private static final int REQUEST_SAVE_DIAGNOSTIC = 1003;
+    private static final String STATE_PENDING_DIAGNOSTIC = "pending_diagnostic_name";
 
     private final Runnable refreshTask = new Runnable() {
         @Override
@@ -82,9 +83,26 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         manager = BridgeManager.get(this);
         setContentView(buildUi());
+        if (savedInstanceState != null) {
+            String name = savedInstanceState.getString(STATE_PENDING_DIAGNOSTIC);
+            /* Store only a basename in instance state, never an external path. */
+            if (name != null && name.equals(new File(name).getName())
+                    && name.startsWith("ControllerStarRail-diagnostic-") && name.endsWith(".txt")) {
+                File restored = new File(DiagnosticLog.cacheDirectory(this), name);
+                if (restored.isFile()) pendingDiagnostic = restored;
+            }
+        }
         manager.connect();
         refresh();
         handler.post(this::showShizukuPromptIfNeeded);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        if (pendingDiagnostic != null) {
+            outState.putString(STATE_PENDING_DIAGNOSTIC, pendingDiagnostic.getName());
+        }
+        super.onSaveInstanceState(outState);
     }
 
     @Override
@@ -731,9 +749,13 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_SAVE_DIAGNOSTIC) return;
-        if (resultCode != RESULT_OK || data == null || data.getData() == null
-                || pendingDiagnostic == null) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             pendingDiagnostic = null;
+            return;
+        }
+        if (pendingDiagnostic == null) {
+            DiagnosticLog.record(this, "REPORT", "保存失败：待保存报告已失效");
+            toast("待保存日志已失效，请重新生成");
             return;
         }
         final File source = pendingDiagnostic;
@@ -743,12 +765,14 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String error = null;
             try (InputStream in = new FileInputStream(source);
-                 OutputStream out = getContentResolver().openOutputStream(target, "w")) {
+                 OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
                 if (out == null) throw new IOException("无法打开目标文件");
                 byte[] buffer = new byte[16384];
                 int count;
                 while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
                 out.flush();
+                DiagnosticLog.record(getApplicationContext(), "REPORT",
+                        "保存成功：" + source.getName());
             } catch (Exception e) {
                 error = e.getMessage();
                 DiagnosticLog.record(getApplicationContext(), "REPORT", "保存失败：" + e);

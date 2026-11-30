@@ -45,25 +45,28 @@ final class DiagnosticLog {
         }
     }
 
-    static File writeReport(Context context, BridgeManager manager, BridgeManager.Status status,
-                            String deviceList, String nativeDiagnostics) throws IOException {
+    static synchronized File writeReport(Context context, BridgeManager manager,
+                                         BridgeManager.Status status, String deviceList,
+                                         String nativeDiagnostics) throws IOException {
         File logDir = directory(context);
         File reportDir = cacheDirectory(context);
         if (!reportDir.isDirectory() && !reportDir.mkdirs()) {
             throw new IOException("无法创建诊断日志目录");
         }
-        /* Keep only the newest exported report; the rotating app event log is
-         * stored separately and remains available across app restarts. */
-        File[] oldReports = reportDir.listFiles();
-        if (oldReports != null) {
-            for (File old : oldReports) {
-                if (old.isFile() && old.getName().startsWith("ControllerStarRail-diagnostic-")) {
-                    //noinspection ResultOfMethodCallIgnored
-                    old.delete();
-                }
+        /* Keep four previous reports in addition to the new one. A receiving app
+         * may read a granted content URI asynchronously, so deleting the previous
+         * report as soon as another is generated can break a legitimate share. */
+        File[] oldReports = reportDir.listFiles((dir, name) ->
+                name.startsWith("ControllerStarRail-diagnostic-") && name.endsWith(".txt"));
+        if (oldReports != null && oldReports.length > 4) {
+            java.util.Arrays.sort(oldReports, (left, right) ->
+                    Long.compare(right.lastModified(), left.lastModified()));
+            for (int i = 4; i < oldReports.length; ++i) {
+                //noinspection ResultOfMethodCallIgnored
+                oldReports[i].delete();
             }
         }
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(new Date());
         File report = new File(reportDir, "ControllerStarRail-diagnostic-" + stamp + ".txt");
         StringBuilder text = new StringBuilder(64 * 1024);
         text.append("ControllerStarRail diagnostic report\n");
