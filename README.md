@@ -1,5 +1,7 @@
 # ControllerStarRail
 
+**当前版本：v0.4.6** · [Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases) · [更新日志](CHANGELOG.md)
+
 > 一个 **Shizuku 插件**：让 Android 手机 / 平板上的《崩坏：星穹铁道》（`com.miHoYo.hkrpg`）识别到游戏手柄，在设置中出现「切换控制模式」。无需 root、不修改游戏、不需要网络权限。
 >
 > 0.3.0 起可切换虚拟设备身份（Xbox 360 / Xbox One / Xbox Wireless / DS4 / DualSense），用于**实验性**适配其它按型号白名单的手柄游戏；星铁请保持默认的 Xbox 360 身份。
@@ -29,7 +31,7 @@
 
 ## 前置依赖：Shizuku（必需）
 
-**没有 Shizuku，这个插件什么都做不了。** Android 普通应用无法写 `/dev/uinput`，也就无法创建虚拟手柄；本项目是通过 Shizuku 的 `UserService` 借到 shell（ADB）权限，才能启动 `uinput_x360` 并创建 `045e:028e` 的虚拟 Xbox 360 手柄。无障碍服务、Device Owner、改蓝牙别名都无法替代这一步。
+**没有 Shizuku，这个插件什么都做不了。** Android 普通应用无法写 `/dev/uinput`，也就无法创建虚拟手柄；本项目通过 Shizuku 的 `UserService` 或远程进程借到 shell（ADB）权限，才能启动 `uinput_x360` 并创建 `045e:028e` 的虚拟 Xbox 360 手柄。无障碍服务、Device Owner、改蓝牙别名都无法替代这一步。
 
 - 官方仓库与文档：<https://github.com/RikkaApps/Shizuku>（下载、激活方式、版本要求以该项目 README 为准）
 - 本项目**不内置、不修改、不分发** Shizuku，请自行安装激活后对本应用授权；一次授权长期记住。
@@ -38,7 +40,7 @@
 
 ## 工作原理
 
-1. App 通过 Shizuku 的 `UserService` + AIDL，以 shell 权限执行静态编译的 `uinput_x360`。
+1. App 优先通过 Shizuku 的 `UserService` + AIDL 执行静态编译的 `uinput_x360`；UserService 启动失败时回退到 Shizuku 主服务的远程进程，以相同的 shell 权限执行命令。
 2. native 程序扫描 `/dev/input/event*`，用 `EVIOCGNAME` / `EVIOCGID` / `EVIOCGBIT` 判定手柄，排除触屏、传感器与自身创建的虚拟设备。
 3. 用 `/dev/uinput` 创建一个 `Microsoft X-Box 360 pad`：`BUS_USB`、vendor `0x045e`、product `0x028e`、version `0x0110`，带标准按键与轴。
 4. 按 Profile 重映射事件，并依据 `EVIOCGABS` 的 min/max 把轴值线性缩放到虚拟轴范围后逐事件转发；`EVIOCGRAB` 独占物理设备，避免系统同时收到原始事件造成双重输入。
@@ -61,10 +63,11 @@
 
 ### 下载
 
-- 项目与源码：<https://github.com/1caru3zz3/ControllerStarRail>
-- 最新安装包：[Releases 页面](https://github.com/1caru3zz3/ControllerStarRail/releases) 或仓库内的 [releases/ControllerStarRail-v0.4.0.apk](releases/ControllerStarRail-v0.4.0.apk)（0.4.0 与 0.2.x / 0.3.0 同签名，可直接覆盖安装）
-- **必需前置**：[Shizuku 官方仓库](https://github.com/RikkaApps/Shizuku)（自行安装激活，本 APK 不包含）
-- 直接覆盖安装即可（debug 签名，请勿当作正式分发版本）；问题反馈请到 [Issues](https://github.com/1caru3zz3/ControllerStarRail/issues)。
+- 项目与源码：[Gitee](https://gitee.com/icaru3zz/controller-star-rail) / [GitHub](https://github.com/1caru3zz3/ControllerStarRail)。
+- **最新安装包 v0.4.6**：[Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases/tag/v0.4.6)；也可从 [GitHub Releases](https://github.com/1caru3zz3/ControllerStarRail/releases) 获取。
+- 与 0.2.x / 0.3.x / 0.4.x 保持同签名，可直接覆盖安装，无需卸载旧版。
+- **必需前置**：[Shizuku 官方仓库](https://github.com/RikkaApps/Shizuku)（自行安装激活，本 APK 不包含）。
+- 问题反馈：[Gitee Issues](https://gitee.com/icaru3zz/controller-star-rail/issues) / [GitHub Issues](https://github.com/1caru3zz3/ControllerStarRail/issues)，建议附上 App 导出的诊断报告。
 
 ### 准备
 
@@ -77,7 +80,7 @@
 
 ### 步骤
 
-1. 从 [Releases](https://github.com/1caru3zz3/ControllerStarRail/releases) 安装本插件 APK（包名 `com.controllerstar.x360bridge`）并打开。
+1. 从 [Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases) 安装本插件 APK（包名 `com.controllerstar.x360bridge`）并打开。
 2. 按首页第 1 步检查 Shizuku：未安装时可前往官方下载，已安装未启动时可直接打开，运行后按弹窗授权本应用。
 3. 连接手柄，等首页第 2 步显示已检测到；未出现时点「重新检测手柄」查看模式与 OTG 提示。选中你的手柄，Profile 保持 `auto`。
 4. 点「③ 启动手柄桥」，桥与虚拟手柄状态变绿后即可退出 App。
