@@ -77,6 +77,7 @@ final class DiagnosticLog {
                 .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
         text.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                 .append(" (").append(Build.DEVICE).append(")\n");
+        text.append("Hardware: ").append(Build.HARDWARE).append(" / ").append(Build.BOARD).append('\n');
         text.append("ABI: ").append(join(Build.SUPPORTED_ABIS)).append("\n\n");
 
         text.append("[Shizuku]\ninstalled=").append(manager.isShizukuInstalled())
@@ -85,6 +86,8 @@ final class DiagnosticLog {
                 .append("\nrunning=").append(manager.isShizukuRunning())
                 .append("\nauthorized=").append(manager.isShizukuReady())
                 .append("\nserviceConnected=").append(manager.isServiceConnected())
+                .append("\ncommandReady=").append(manager.isCommandReady())
+                .append("\nremoteProcessFallback=").append(manager.isRemoteProcessFallback())
                 .append("\nconnectionError=").append(manager.getConnectionError()).append("\n\n");
 
         text.append("[Settings]\nprofile=").append(manager.getProfile())
@@ -113,7 +116,7 @@ final class DiagnosticLog {
                 .append(read(new File(logDir, APP_LOG)))
                 .append("\n[Latest UI device scan]\n")
                 .append(deviceList == null || deviceList.isEmpty() ? "(none)" : deviceList)
-                .append("\n\n[Native status, device scan and runtime log]\n")
+                .append("\n\n[Native status, device scan, runtime and Shizuku logs]\n")
                 .append(nativeDiagnostics == null || nativeDiagnostics.isEmpty()
                         ? "(unavailable)" : nativeDiagnostics)
                 .append("\n\n[When reporting]\n")

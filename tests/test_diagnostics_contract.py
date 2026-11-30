@@ -64,7 +64,7 @@ class DiagnosticFlowContractTests(unittest.TestCase):
             "[App event log: previous file]",
             "[App event log: current file]",
             "[Latest UI device scan]",
-            "[Native status, device scan and runtime log]",
+            "[Native status, device scan, runtime and Shizuku logs]",
             "oldReports.length > 4",
             "yyyyMMdd-HHmmss-SSS",
         ]:
@@ -72,6 +72,24 @@ class DiagnosticFlowContractTests(unittest.TestCase):
                 self.assertIn(snippet, self.report)
         self.assertIn("---NATIVE_LOG_LAST_500---", self.manager)
         self.assertIn("tail -n 500", self.manager)
+
+    def test_shizuku_report_includes_upstream_crash_context(self):
+        for snippet in [
+            "---DEVICE_BUILD---",
+            "ro.miui.ui.version.name",
+            "ro.vendor.mediatek.platform",
+            "---SHIZUKU_LOGCAT_LAST_500---",
+            "ShizukuServiceStarter:V",
+            "ShizukuApplication:V",
+            "ShizukuRemoteProcess:V",
+            "X360Bridge:V",
+            "AndroidRuntime:E",
+            "logcat -d -v threadtime",
+        ]:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.manager)
+        self.assertIn("Hardware: ", self.report)
+        self.assertIn("remoteProcessFallback=", self.report)
 
     def test_crash_logging_always_delegates_to_the_android_handler(self):
         self.assertIn("Log.getStackTraceString(error)", self.application)

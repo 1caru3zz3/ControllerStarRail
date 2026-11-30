@@ -53,7 +53,7 @@
 - App：「Shizuku → 手柄 → 启动桥」三步引导，Shizuku 未安装 / 未启动 / 未授权时提供对应操作；手柄列表显示连接方式、ID 与建议布局。
 - 通知栏控制与快捷设置磁贴，不打开 App 也能启停。
 - `BOOT_COMPLETED` 接收者 + 短暂前台服务轮询重试，在 Shizuku 可用后自动恢复桥。
-- **本地诊断日志**：自动记录 App、Shizuku 与桥运行事件，可保存或分享完整报告；报告包含版本、设备、设置、状态、设备扫描与 native 日志，无需网络或存储权限。
+- **本地诊断日志**：自动记录 App、Shizuku 与桥运行事件，可保存或分享完整报告；报告包含版本、HyperOS／硬件平台、设置、状态、设备扫描、native 日志及 `ShizukuServiceStarter` / `AndroidRuntime` 上游崩溃堆栈，无需网络或存储权限。
 - 三架构静态二进制（`arm64-v8a` / `armeabi-v7a` / `x86_64`），按 `Build.SUPPORTED_ABIS` 自动选择。
 - Gradle 工程 + GitHub Actions CI；不申请网络权限、不收集数据。
 
@@ -101,10 +101,10 @@
 ### Shizuku 后台停止与授权显示
 
 - Shizuku 服务被系统停止、App 的 `UserService` 断开、Shizuku 的授权列表显示异常是三件不同的事。桥启动后可以独立运行，但 Shizuku 停止期间无法扫描、启动或停止桥。
-- App 会记录 Binder 死亡与服务断开，清理旧绑定并进行有限次数退避重连；定时状态刷新不会重置重试次数或打断连接。为兼容 Shizuku 13.6 较慢的 UserService 启动，单次等待为 35 秒；自动重连耗尽后可点首页连接提示手动重试。
+- App 会记录 Binder 死亡与服务断开，清理旧绑定并进行有限次数退避重连；定时状态刷新不会重置重试次数或打断连接。为兼容 Shizuku 13.6 较慢的 UserService 启动，单次等待为 35 秒。
 - 小米 / HyperOS 如果经常在切后台后停止 Shizuku，请按[官方启动排查说明](https://shizuku.rikka.app/guide/setup/)允许后台运行与自启动、将省电策略设为「无限制」，不要关闭开发者选项或 USB 调试；默认 USB 配置选择「不传输数据」，Android 11+ 可开启「停用 ADB 授权超时」。系统停止 Shizuku 后，本应用无法代替它重启。
-- Shizuku 13.6 在部分 HyperOS 设备上存在[服务显示运行但 UserService 无法连接](https://github.com/RikkaApps/Shizuku/issues/1171)的上游问题；若新版等待 35 秒后仍连续超时，请同时检查 Shizuku 自身日志，不能把这类进程启动失败当作本应用已能彻底修复。
-- Shizuku 在部分 HyperOS / Android 17 设备上存在[授权应用列表不显示](https://github.com/RikkaApps/Shizuku/issues/2709)的已知问题；列表为空不等于本应用未获授权。以本应用第 1 步和诊断报告中的 `authorized` / `serviceConnected` 为准，报告会同时记录 Shizuku 应用版本及服务端 API／补丁版本。
+- Shizuku 13.6 在部分联发科 HyperOS 设备上存在[服务显示运行但 UserService 无法连接](https://github.com/RikkaApps/Shizuku/issues/1171)的上游问题。0.4.5 起，UserService 绑定失败后会改用 Shizuku 主服务的远程进程执行命令，界面显示「已连接 · 兼容模式」，不再反复启动必然崩溃的 UserService；正常设备仍优先使用 UserService。
+- Shizuku 在部分 HyperOS / Android 17 设备上存在[授权应用列表不显示](https://github.com/RikkaApps/Shizuku/issues/2709)的已知问题；列表为空不等于本应用未获授权。以本应用第 1 步和诊断报告中的 `authorized` / `commandReady` 为准，报告还会记录 `serviceConnected`、`remoteProcessFallback`、Shizuku 应用版本及服务端 API／补丁版本。
 
 ## 常见问题
 

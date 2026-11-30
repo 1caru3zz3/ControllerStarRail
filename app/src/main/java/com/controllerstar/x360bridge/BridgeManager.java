@@ -14,10 +14,13 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -103,6 +106,8 @@ public final class BridgeManager {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile IX360Service service;
+    private volatile boolean remoteProcessReady;
+    private volatile boolean remoteProcessFallbackAllowed;
     private volatile String connectionError = "";
     private Shizuku.UserServiceArgs serviceArgs;
     private boolean binding;
@@ -115,6 +120,8 @@ public final class BridgeManager {
     private final Shizuku.OnBinderReceivedListener binderListener = () -> {
         synchronized (this) {
             service = null;
+            remoteProcessReady = false;
+            remoteProcessFallbackAllowed = false;
             binding = false;
             retryScheduled = false;
             permissionRequesting = false;
@@ -151,6 +158,8 @@ public final class BridgeManager {
             }
             synchronized (BridgeManager.this) {
                 service = IX360Service.Stub.asInterface(binder);
+                remoteProcessReady = false;
+                remoteProcessFallbackAllowed = false;
                 binding = false;
                 retryScheduled = false;
                 bindAttempts = 0;
@@ -253,6 +262,8 @@ public final class BridgeManager {
     public void retryConnection() {
         synchronized (this) {
             service = null;
+            remoteProcessReady = false;
+            remoteProcessFallbackAllowed = false;
             binding = false;
             retryScheduled = false;
             permissionRequesting = false;
@@ -266,6 +277,7 @@ public final class BridgeManager {
 
     private void connectLocked() {
         try {
+            if (remoteProcessReady) return;
             /* A passive refresh must wait for the scheduled backoff. The delayed
              * task clears this flag immediately before calling connectLocked. */
             if (retryScheduled) return;
@@ -312,6 +324,7 @@ public final class BridgeManager {
         synchronized (this) {
             if (generation != connectionGeneration || !binding || service != null) return;
             binding = false;
+            remoteProcessFallbackAllowed = true;
             connectionError = "Shizuku 服务绑定超时";
             Log.w(TAG, connectionError + " (attempt " + bindAttempts + ")");
             DiagnosticLog.record(app, "SHIZUKU", connectionError + "，第 " + bindAttempts + " 次");
@@ -323,6 +336,8 @@ public final class BridgeManager {
     private void onShizukuBinderDead() {
         synchronized (this) {
             service = null;
+            remoteProcessReady = false;
+            remoteProcessFallbackAllowed = false;
             binding = false;
             retryScheduled = false;
             permissionRequesting = false;
@@ -342,6 +357,8 @@ public final class BridgeManager {
     private void onUserServiceLost(String message) {
         synchronized (this) {
             service = null;
+            remoteProcessReady = false;
+            remoteProcessFallbackAllowed = true;
             binding = false;
             connectionError = message;
             int generation = ++connectionGeneration;
@@ -356,6 +373,7 @@ public final class BridgeManager {
 
     private void onConnectFailureLocked(String message, RuntimeException error) {
         binding = false;
+        remoteProcessFallbackAllowed = true;
         permissionRequesting = false;
         connectionError = message + "：" + error.getClass().getSimpleName();
         int generation = ++connectionGeneration;
@@ -393,6 +411,14 @@ public final class BridgeManager {
         return service != null;
     }
 
+    public boolean isCommandReady() {
+        return service != null || (remoteProcessReady && isShizukuReady());
+    }
+
+    public boolean isRemoteProcessFallback() {
+        return remoteProcessReady;
+    }
+
     public boolean isServiceConnecting() {
         return binding;
     }
@@ -421,7 +447,7 @@ public final class BridgeManager {
 
     public String execSync(String command) {
         IX360Service current = service;
-        if (current == null) {
+        if (current == null && !remoteProcessReady) {
             connect();
             for (int attempt = 0; attempt < 25 && service == null; ++attempt) {
                 try {
@@ -432,6 +458,10 @@ public final class BridgeManager {
                 }
             }
             current = service;
+        }
+        if (current == null && isShizukuReady()
+                && (remoteProcessReady || remoteProcessFallbackAllowed)) {
+            return execRemoteProcessSync(command);
         }
         if (current == null) {
             String detail = connectionError;
@@ -444,6 +474,50 @@ public final class BridgeManager {
             onUserServiceLost("Shizuku 远程调用失败：" + e.getClass().getSimpleName());
             return "ERROR: Shizuku 服务连接已断开，正在尝试重连：" + e;
         }
+    }
+
+    private String execRemoteProcessSync(String command) {
+        boolean wasReady = remoteProcessReady;
+        try {
+            /* API 13 hides this legacy entry point, but it avoids UserService
+             * initialization and its MediaTek/HyperOS procName crash. */
+            Method method = Shizuku.class.getDeclaredMethod(
+                    "newProcess", String[].class, String[].class, String.class);
+            method.setAccessible(true);
+            Process process = (Process) method.invoke(null, new Object[]{
+                    new String[]{"sh", "-c", command}, null, null});
+            String output = readAll(process.getInputStream());
+            String error = readAll(process.getErrorStream());
+            int code = process.waitFor();
+            remoteProcessReady = true;
+            connectionError = "";
+            if (!wasReady) {
+                DiagnosticLog.record(app, "SHIZUKU", "UserService 不可用，已启用远程进程兼容模式");
+            }
+            return (output + error + "\nexit=" + code).trim();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "ERROR: Shizuku 远程进程调用已中断";
+        } catch (Exception e) {
+            remoteProcessReady = false;
+            Throwable cause = e instanceof InvocationTargetException
+                    && ((InvocationTargetException) e).getCause() != null
+                    ? ((InvocationTargetException) e).getCause() : e;
+            connectionError = "远程进程兼容模式失败：" + cause;
+            Log.w(TAG, "Shizuku remote process fallback failed", cause);
+            DiagnosticLog.record(app, "SHIZUKU", connectionError);
+            return "ERROR: Shizuku " + connectionError;
+        }
+    }
+
+    private static String readAll(InputStream stream) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int count;
+        while ((count = stream.read(buffer)) != -1) {
+            output.write(buffer, 0, count);
+        }
+        return output.toString("UTF-8");
     }
 
     /** Copies the ABI-matched binary out of assets so the shell can reach it. */
@@ -536,7 +610,15 @@ public final class BridgeManager {
         return "echo '---STATUS_JSON---'; cat " + STATUS_FILE + " 2>/dev/null"
                 + "; echo; echo '---DEVICE_LIST---'; if [ -x " + BINARY + " ]; then "
                 + BINARY + " --list; else echo 'bridge binary missing'; fi"
-                + "; echo '---NATIVE_LOG_LAST_500---'; tail -n 500 " + LOG_FILE + " 2>/dev/null";
+                + "; echo '---DEVICE_BUILD---'"
+                + "; for key in ro.build.display.id ro.build.version.incremental"
+                + " ro.miui.ui.version.name ro.hardware ro.board.platform"
+                + " ro.vendor.mediatek.platform; do echo -n \"$key=\"; getprop $key; done"
+                + "; echo '---NATIVE_LOG_LAST_500---'; tail -n 500 " + LOG_FILE + " 2>/dev/null"
+                + "; echo '---SHIZUKU_LOGCAT_LAST_500---'"
+                + "; logcat -d -v threadtime ShizukuServiceStarter:V ShizukuApplication:V"
+                + " ShizukuRemoteProcess:V X360Bridge:V X360Diagnostics:V AndroidRuntime:E"
+                + " '*:S' 2>/dev/null | tail -n 500";
     }
 
     public String buildOverlayCommand() {

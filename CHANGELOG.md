@@ -2,6 +2,35 @@
 
 本项目遵循语义化版本，日期格式为 YYYY-MM-DD。
 
+## 0.4.6 — 2026-11-30
+
+### 修复与诊断
+
+- 诊断报告通过 Shizuku shell 收集最近 500 行 `ShizukuServiceStarter`、`ShizukuApplication`、`ShizukuRemoteProcess`、`X360Bridge` 与 `AndroidRuntime` 日志，覆盖 UserService `procName` 空指针、Android 接口不兼容和远程进程回退失败；先按标签过滤再截断，避免被 HyperOS 高频日志冲掉。
+- 新增 HyperOS 版本、系统构建号、`ro.hardware`、`ro.board.platform` 与 `ro.vendor.mediatek.platform`，报告同时记录 UserService 与兼容模式的实际状态，便于跨设备定位同一 Shizuku 问题。
+- 修正分享标题中的旧版本号，界面明确说明报告包含 Shizuku 上游崩溃日志；日志仍仅保存在本机并由用户主动导出。
+
+### 验证
+
+- 21 项主机端检查通过，新增上游日志标签、平台属性与报告字段约束。
+- REDMI K Pad / HyperOS / Android 17 + Shizuku 13.6.0 真机核对过滤后的日志包含完整 `NullPointerException` 和 `LoadedApk.makeApplicationInner()` 堆栈，0.4.5 的远程进程兼容修复继续有效。
+- Gradle `lintRelease` 与 `assembleRelease` 通过；APK 已核对为 `0.4.6` / versionCode 13，签名与旧版一致。
+
+## 0.4.5 — 2026-11-30
+
+### 修复
+
+- **Shizuku 13.6 / 联发科 HyperOS 无法连接**：UserService 因系统 `LoadedApk.makeApplicationInner()` 的 `procName` 空指针启动失败后，改用 Shizuku 主服务的远程进程执行 shell 命令，避开 UserService 的 Application 初始化路径。正常设备仍优先使用 UserService，回退成功后停止无效重试并显示「已连接 · 兼容模式」。
+- 回退资格使用独立状态记录，后续绑定尝试清空错误文案时不会阻止回退；Binder 死亡或新 Binder 到达时重新评估连接路径。
+- 诊断报告新增 `commandReady` 与 `remoteProcessFallback`，区分 UserService 已连接和兼容模式可执行命令。
+
+### 验证
+
+- 20 项主机端事件模型与源码约束检查通过，覆盖远程进程回退资格、慢启动超时和界面状态。
+- REDMI K Pad（联发科 mt6991、HyperOS / Android 17）+ Shizuku 13.6.0 真机验证：UserService 原异常后自动进入兼容模式，状态刷新、设备扫描、停止桥、冷启动自动恢复均通过；强制退出 App 后 native 桥继续独立常驻。
+- Shizuku 13.5.4 对照测试因 Android 17 的 `IProcessObserver` 接口不兼容而失败，已恢复 Shizuku 13.6.0；降级不作为解决方案。
+- Gradle `lintRelease` 与 `assembleRelease` 通过；APK 已核对为 `0.4.5` / versionCode 12，签名与 0.4.4 一致。
+
 ## 0.4.4 — 2026-11-30
 
 ### 修复

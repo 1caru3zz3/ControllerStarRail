@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
             logTitle.setText(logExpanded ? "▾ 运行日志" : "▸ 运行日志");
         });
         logCard.addView(logTitle);
-        TextView logHint = text("遇到问题时可导出诊断日志，包含版本、设备、设置、连接状态和 native 日志；仅保存在本机，分享前可先检查。",
+        TextView logHint = text("遇到问题时可导出诊断日志，包含版本、设备、设置、连接状态、native 与 Shizuku 上游崩溃日志；仅保存在本机，分享前可先检查。",
                 12, COLOR_MUTED, false);
         logHint.setPadding(0, dp(8), 0, dp(4));
         logCard.addView(logHint);
@@ -452,8 +452,9 @@ public class MainActivity extends Activity {
     private void showShizukuPrompt() {
         if (isFinishing()) return;
         if (manager.isShizukuReady()) {
-            if (manager.isServiceConnected()) {
-                toast("Shizuku 已连接");
+            if (manager.isCommandReady()) {
+                toast(manager.isRemoteProcessFallback()
+                        ? "Shizuku 已连接（远程进程兼容模式）" : "Shizuku 已连接");
             } else if (manager.isServiceConnecting()) {
                 toast("UserService 正在连接，请最多等待约 35 秒");
             } else {
@@ -537,7 +538,7 @@ public class MainActivity extends Activity {
 
     private void toggle() {
         if (bridgeActionRunning) return;
-        if (!manager.isShizukuReady() || !manager.isServiceConnected()) {
+        if (!manager.isShizukuReady() || !manager.isCommandReady()) {
             showShizukuPrompt();
             refresh();
             return;
@@ -599,7 +600,7 @@ public class MainActivity extends Activity {
     /** A manual tap must never be swallowed by the 3s auto-refresh in flight. */
     private void refresh(boolean manual) {
         if (!manual && refreshing) return;
-        if (!manager.isServiceConnected() && manager.isServiceConnecting()) {
+        if (!manager.isCommandReady() && manager.isServiceConnecting()) {
             updateStatusUi();
             if (manual) toast("UserService 正在连接，请最多等待约 35 秒");
             return;
@@ -620,10 +621,11 @@ public class MainActivity extends Activity {
     private void updateStatusUi() {
         boolean binder = manager.isShizukuRunning();
         boolean authorized = manager.isShizukuReady();
-        boolean ready = authorized && manager.isServiceConnected();
+        boolean ready = authorized && manager.isCommandReady();
         String connectionError = manager.getConnectionError();
         setLamp(lampShizuku, ready ? COLOR_OK : (binder ? COLOR_WARN : COLOR_IDLE));
-        valueShizuku.setText(ready ? "已连接" : binder
+        valueShizuku.setText(ready
+                ? (manager.isRemoteProcessFallback() ? "已连接 · 兼容模式" : "已连接") : binder
                 ? (authorized ? (connectionError.isEmpty() ? "连接中" : "连接失败") : "待授权")
                 : (manager.isShizukuInstalled() ? "已安装未启动" : "未安装"));
         shizukuHelp.setText(authorized && !ready
@@ -731,7 +733,7 @@ public class MainActivity extends Activity {
         android.net.Uri uri = DiagnosticProvider.uriFor(this, report);
         Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, "ControllerStarRail 0.4.4 诊断日志")
+                .putExtra(Intent.EXTRA_SUBJECT, "ControllerStarRail 诊断日志")
                 .putExtra(Intent.EXTRA_TEXT, "请附上异常现象与复现步骤。")
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -801,7 +803,7 @@ public class MainActivity extends Activity {
 
     private void refreshDevices(boolean showToast) {
         lastDeviceListAttempt = System.currentTimeMillis();
-        if (!manager.isShizukuReady() || !manager.isServiceConnected()) {
+        if (!manager.isShizukuReady() || !manager.isCommandReady()) {
             if (showToast) showShizukuPrompt();
             updateStatusUi();
             return;

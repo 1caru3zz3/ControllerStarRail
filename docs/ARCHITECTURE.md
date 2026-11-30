@@ -38,14 +38,14 @@ flowchart LR
 ## 3. App 层（com.controllerstar.x360bridge）
 
 - **UI（纯 Java，无 AndroidX）**：按 Shizuku → 物理手柄 → 桥进程排序的三步状态卡，主按钮随进度切换；Shizuku 弹窗提供安装、启动、授权与重查；设备列表显示连接方式、VID:PID、建议 Profile 和扳机类型，高级映射与自启设置保持可选。
-- **Shizuku UserService + AIDL**：以 shell 身份执行 native 命令、读取状态 JSON、传递启停与参数。
+- **Shizuku UserService + AIDL**：正常路径以 shell 身份执行 native 命令、读取状态 JSON、传递启停与参数；UserService 绑定失败后改用 Shizuku 主服务的远程进程执行同一组 shell 命令，避开部分联发科 HyperOS 的 UserService `procName` 空指针。
 - **二进制选择**：按 `Build.SUPPORTED_ABIS` 从 `assets/bin/<abi>/uinput_x360` 释放对应架构的静态程序。
 - **BOOT_COMPLETED 接收者 + 短暂前台服务**：开机后轮询重试拉起桥，受第 4 节边界约束。
 - **通知栏控制 / 快捷设置磁贴**：无需打开 App 即可启停。
 
 ## 4. Shizuku 权限边界
 
-- App 自身无 shell 权限；一切 native 执行都经 Shizuku 的 `UserService` 以 shell 身份运行。
+- App 自身无 shell 权限；一切 native 执行都经 Shizuku 的 `UserService` 或远程进程以 shell 身份运行。
 - 授权一次后长期记住，但**无 root 时设备重启后仍可能需要 Shizuku 重新启动一次**（官方手册要求）。例外：Shizuku 13.6.0+ 在 Android 13+ 连接「可信 WLAN」时可无 root 自动启动。
 - 权限仅用于：枚举输入设备、打开 `/dev/uinput`、创建虚拟设备、`EVIOCGRAB`；不申请网络权限、不收集数据。
 - GKD 依赖无障碍服务，无法创建 `/dev/uinput`；Dhizuku 的 Device Owner 不提供任意 shell 执行。二者均不适用。
@@ -76,7 +76,7 @@ flowchart LR
 ## 6. 常驻与开机自启时序
 
 ```
-App 启动 → 检查 Shizuku 授权 → 连接 UserService
+App 启动 → 检查 Shizuku 授权 → 连接 UserService（失败则回退到远程进程）
   → 释放 assets/bin/<abi>/uinput_x360
   → 执行 uinput_x360 --detach --prefix <占位前缀> [--profile auto]
   → fork + setsid 后子进程独立，父进程退出，stdio 重定向，Shizuku exec 管道释放
