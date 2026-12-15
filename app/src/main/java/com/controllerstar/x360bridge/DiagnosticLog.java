@@ -81,6 +81,9 @@ final class DiagnosticLog {
         text.append("ABI: ").append(join(Build.SUPPORTED_ABIS)).append("\n\n");
 
         text.append("[Shizuku]\ninstalled=").append(manager.isShizukuInstalled())
+                .append("\nsheveryInstalled=").append(manager.isSheveryInstalled())
+                .append("\nbackend=").append(manager.getBackendName())
+                .append("\nrecommendShevery=").append(manager.shouldRecommendShevery())
                 .append("\nversion=").append(manager.getShizukuVersion())
                 .append("\nserver=").append(manager.getShizukuServerDetails())
                 .append("\nrunning=").append(manager.isShizukuRunning())
@@ -96,6 +99,7 @@ final class DiagnosticLog {
                 .append("\ntriggerMode=").append(manager.getTriggerMode())
                 .append("\ntriggerSwap=").append(manager.isTriggerSwap())
                 .append("\ntriggerInvert=").append(manager.isTriggerInvert())
+                .append("\nstickDeadzone=").append(manager.isStickDeadzoneEnabled() ? 10 : 0)
                 .append("\ngrab=").append(manager.isGrab())
                 .append("\nautostart=").append(manager.isAutostart())
                 .append("\ncloseOverlay=").append(manager.isCloseOverlay()).append("\n\n");

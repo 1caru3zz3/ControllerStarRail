@@ -105,6 +105,25 @@ class InputRegressionTests(unittest.TestCase):
         self.assertEqual((STICK_CENTER, STICK_CENTER),
                          (self.model.stick_x, self.model.stick_y))
 
+    def test_optional_deadzone_suppresses_drift_and_preserves_full_travel(self):
+        def deadzone(value, percent):
+            vmin, vmax = 0, 65535
+            center = (vmin + vmax) // 2
+            radius = (vmax - vmin) // 2
+            width = radius * percent // 100
+            magnitude = abs(value - center)
+            if magnitude <= width:
+                return center
+            adjusted = (magnitude - width) * radius // (radius - width)
+            return center - adjusted if value < center else center + adjusted
+
+        self.assertEqual(32767, deadzone(32767, 10))
+        self.assertEqual(32767, deadzone(32767 + 1000, 10))
+        self.assertEqual(32767, deadzone(32767 - 1000, 10))
+        self.assertEqual(0, deadzone(0, 10))
+        self.assertEqual(65535, deadzone(65535, 10))
+        self.assertEqual(40000, deadzone(40000, 0))
+
 
 class NativeSourceContractTests(unittest.TestCase):
     @classmethod
@@ -126,6 +145,29 @@ class NativeSourceContractTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.source)
         self.assertNotIn("hat_from_axis", self.source)
+
+    def test_t3pro_ds4_profile_swaps_only_x_and_y(self):
+        self.assertIn("{BTN_NORTH, BTN_WEST}, {BTN_WEST, BTN_NORTH}", self.source)
+        self.assertIn('"t3pro", NULL, 0, t3pro_keys', self.source)
+        t3pro = self.source.split("static const code_map_t t3pro_keys[]", 1)[1]
+        t3pro = t3pro.split("};", 1)[0]
+        self.assertNotIn("BTN_SOUTH", t3pro)
+        self.assertNotIn("BTN_EAST", t3pro)
+        self.assertIn('"t3pro · 九尾狐一代（有线 DS4，交换 X / Y）"',
+                      (Path(__file__).resolve().parents[1] / "app" / "src" / "main" / "java"
+                       / "com" / "controllerstar" / "x360bridge" / "BridgeManager.java")
+                      .read_text(encoding="utf-8"))
+
+    def test_deadzone_is_opt_in_and_logged(self):
+        root = Path(__file__).resolve().parents[1]
+        manager = (root / "app" / "src" / "main" / "java" / "com" / "controllerstar"
+                   / "x360bridge" / "BridgeManager.java").read_text(encoding="utf-8")
+        self.assertIn("apply_stick_deadzone", self.source)
+        self.assertIn('"--stick-deadzone"', self.source)
+        self.assertIn("stick_deadzone > 50", self.source)
+        self.assertIn("if (isStickDeadzoneEnabled())", manager)
+        self.assertIn('command.append(" --stick-deadzone 10")', manager)
+        self.assertIn("KEY_STICK_DEADZONE, false", manager)
 
 
 if __name__ == "__main__":

@@ -179,13 +179,18 @@ static const code_map_t switch_keys[] = {
     {BTN_X, BTN_Y}, {BTN_Y, BTN_X}
 };
 
+static const code_map_t t3pro_keys[] = {
+    {BTN_NORTH, BTN_WEST}, {BTN_WEST, BTN_NORTH}
+};
+
 static profile_t builtin_profiles[] = {
     {"generic", NULL, 0, NULL, 0, 0, 1},
     {"xbox", NULL, 0, NULL, 0, 0, 1},
     {"ps", NULL, 0, NULL, 0, 0, 1},
     {"redmi", redmi_axes, (int)(sizeof(redmi_axes) / sizeof(redmi_axes[0])), NULL, 0, 0, 0},
     {"android", android_axes, (int)(sizeof(android_axes) / sizeof(android_axes[0])), NULL, 0, 0, 0},
-    {"switch", NULL, 0, switch_keys, (int)(sizeof(switch_keys) / sizeof(switch_keys[0])), 1, 1}
+    {"switch", NULL, 0, switch_keys, (int)(sizeof(switch_keys) / sizeof(switch_keys[0])), 1, 1},
+    {"t3pro", NULL, 0, t3pro_keys, (int)(sizeof(t3pro_keys) / sizeof(t3pro_keys[0])), 0, 1}
 };
 
 typedef struct {
@@ -213,6 +218,7 @@ typedef struct {
     int trigger_swap;
     int trigger_invert;
     int legacy_mapping;
+    int stick_deadzone;
 } options_t;
 
 typedef struct {
@@ -787,6 +793,22 @@ static int scale_value(int from, int to, int value) {
                        bridge.phys_abs[from].maximum, vmin, vmax);
 }
 
+static int apply_stick_deadzone(int value, int vmin, int vmax) {
+    int center = (vmin + vmax) / 2;
+    int radius = (vmax - vmin) / 2;
+    int deadzone = radius * bridge.opt.stick_deadzone / 100;
+    long long magnitude;
+    if (deadzone <= 0 || radius <= deadzone) return center;
+    if (value < center) {
+        magnitude = (long long)center - value;
+        if (magnitude <= deadzone) return center;
+        return center - (int)((magnitude - deadzone) * radius / (radius - deadzone));
+    }
+    magnitude = (long long)value - center;
+    if (magnitude <= deadzone) return center;
+    return center + (int)((magnitude - deadzone) * radius / (radius - deadzone));
+}
+
 static int map_axis(int code) {
     int i;
     const profile_t *p = &bridge.profile;
@@ -880,6 +902,8 @@ static void emit_axis_value(axis_role_t role, int raw) {
         if (raw > b->observed_max) b->observed_max = raw;
         if (b->observed_max > hi) hi = b->observed_max;
         value = scale_range(raw, lo, hi, vmin, vmax);
+        if (bridge.opt.stick_deadzone > 0)
+            value = apply_stick_deadzone(value, vmin, vmax);
     }
     emit_event(bridge.virtual_fd, EV_ABS, b->dst, value);
 }
@@ -947,6 +971,9 @@ static void forward_event(const struct input_event *event) {
             }
             mapped.code = (unsigned short)target;
             mapped.value = scale_value(event->code, target, event->value);
+            if (bridge.opt.stick_deadzone > 0 && (target == ABS_X || target == ABS_Y
+                    || target == ABS_RX || target == ABS_RY))
+                mapped.value = apply_stick_deadzone(mapped.value, vmin, vmax);
             if (target == ABS_HAT0X) bridge.hat_x = mapped.value;
             if (target == ABS_HAT0Y) bridge.hat_y = mapped.value;
             if (target == ABS_Z || target == ABS_RZ) {
@@ -1317,11 +1344,12 @@ static void print_help(void) {
     printf("usage: uinput_x360 [options]\n\n");
     printf("  --list                list detected gamepads and exit\n");
     printf("  --device PATH|VID:PID use an event path or a stable device ID\n");
-    printf("  --profile NAME        auto|generic|xbox|ps|redmi|android|switch (default auto)\n");
+    printf("  --profile NAME        auto|generic|xbox|ps|redmi|android|switch|t3pro (default auto)\n");
     printf("  --identity KEY        xbox360|xboxone|xboxbt|ds4|dualsense (default xbox360)\n");
     printf("  --trigger-mode MODE   auto|analog|digital (default auto)\n");
     printf("  --trigger-swap        swap LT and RT\n");
     printf("  --trigger-invert      invert trigger polarity\n");
+    printf("  --stick-deadzone N    center deadzone percentage for sticks (0-50, default 0)\n");
     printf("  --legacy-mapping      use the old hardcoded profile axis tables\n");
     printf("  --config PATH         load custom 'axis FROM TO' / 'key FROM TO' rules\n");
     printf("  --prefix PATH         prefix for .pid/.log/.status (default " DEFAULT_PREFIX ")\n");
@@ -1355,6 +1383,8 @@ static void parse_options(int argc, char **argv, options_t *opt) {
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) opt->profile_name = argv[++i];
         else if (!strcmp(argv[i], "--identity") && i + 1 < argc) opt->identity_key = argv[++i];
         else if (!strcmp(argv[i], "--trigger-mode") && i + 1 < argc) opt->trigger_mode = argv[++i];
+        else if (!strcmp(argv[i], "--stick-deadzone") && i + 1 < argc)
+            opt->stick_deadzone = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--config") && i + 1 < argc) opt->config_path = argv[++i];
         else if (!strcmp(argv[i], "--prefix") && i + 1 < argc) opt->prefix = argv[++i];
     }
@@ -1377,6 +1407,10 @@ int main(int argc, char **argv) {
         strcmp(bridge.opt.trigger_mode, "analog") &&
         strcmp(bridge.opt.trigger_mode, "digital")) {
         fprintf(stderr, "unknown trigger mode: %s\n", bridge.opt.trigger_mode);
+        return 1;
+    }
+    if (bridge.opt.stick_deadzone < 0 || bridge.opt.stick_deadzone > 50) {
+        fprintf(stderr, "stick deadzone must be between 0 and 50\n");
         return 1;
     }
 
@@ -1425,12 +1459,12 @@ int main(int argc, char **argv) {
 
     if (acquire_singleton() < 0) return 1;
     if (bridge.opt.config_path) parse_config(bridge.opt.config_path);
-    log_line("starting (identity=%s, profile=%s, triggers=%s%s%s, device=%s, grab=%d, pid=%ld)",
+    log_line("starting (identity=%s, profile=%s, triggers=%s%s%s, device=%s, deadzone=%d%%, grab=%d, pid=%ld)",
              bridge.opt.identity_key, bridge.opt.profile_name, bridge.opt.trigger_mode,
              bridge.opt.trigger_swap ? ",swap" : "",
              bridge.opt.trigger_invert ? ",invert" : "",
              bridge.opt.device_path ? bridge.opt.device_path : "auto",
-             bridge.opt.grab, (long)getpid());
+             bridge.opt.stick_deadzone, bridge.opt.grab, (long)getpid());
     write_status("starting");
     return run_bridge();
 }

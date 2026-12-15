@@ -109,6 +109,24 @@ class ShizukuReconnectContractTests(unittest.TestCase):
         self.assertIn("manager.isRemoteProcessFallback()", self.activity)
         self.assertIn("remoteProcessFallback=", self.report)
 
+    def test_android_version_and_backend_guide_the_user(self):
+        self.assertIn('SHEVERY_PACKAGE = "com.hamondev.shevery"', self.manager)
+        recommend = java_block(self.manager, "public boolean shouldRecommendShevery()")
+        self.assertIn("Build.VERSION.SDK_INT >= 37", recommend)
+        backend = java_block(self.manager, "public boolean isSheveryBackend()")
+        self.assertIn("Shizuku.getVersion() >= 14", backend)
+        for snippet in [
+            "需要启用 Shevery 兼容存根",
+            "设置 → 应用 → 兼容性存根",
+            "Android 17 建议使用 Shevery",
+            "https://github.com/HmnDev-Tech/shevery/releases",
+            "manager.getBackendName()",
+        ]:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.activity)
+        self.assertIn("backend=", self.report)
+        self.assertIn("recommendShevery=", self.report)
+
     def test_report_and_hyperos_prompt_expose_the_external_dependency(self):
         self.assertIn("manager.getShizukuVersion()", self.report)
         self.assertIn("manager.getShizukuServerDetails()", self.report)

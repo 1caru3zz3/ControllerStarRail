@@ -11,8 +11,8 @@ android {
         applicationId 'com.controllerstar.x360bridge'
         minSdk 24
         targetSdk 33
-        versionCode 13
-        versionName '0.4.6'
+        versionCode 14
+        versionName '0.4.7'
     }
 
     sourceSets {

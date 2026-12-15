@@ -33,6 +33,7 @@ import rikka.shizuku.Shizuku;
  */
 public final class BridgeManager {
     public static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
+    public static final String SHEVERY_PACKAGE = "com.hamondev.shevery";
     private static final String TAG = "X360Bridge";
     private static final int PERMISSION_REQUEST_CODE = 1001;
     private static final int MAX_BIND_ATTEMPTS = 3;
@@ -58,8 +59,13 @@ public final class BridgeManager {
     private static final String KEY_TRIGGER_MODE = "trigger_mode";
     private static final String KEY_TRIGGER_SWAP = "trigger_swap";
     private static final String KEY_TRIGGER_INVERT = "trigger_invert";
+    private static final String KEY_STICK_DEADZONE = "stick_deadzone";
 
-    public static final String[] PROFILES = {"auto", "redmi", "xbox", "ps", "android", "switch", "generic"};
+    public static final String[] PROFILES = {"auto", "redmi", "xbox", "ps", "android", "switch", "generic", "t3pro"};
+    public static final String[] PROFILE_LABELS = {
+            "auto（推荐）", "redmi", "xbox", "ps", "android", "switch", "generic",
+            "t3pro · 九尾狐一代（有线 DS4，交换 X / Y）"
+    };
 
     /* Identity presets must stay in sync with IDENTITIES[] in native/uinput_x360.c. */
     public static final String[] IDENTITIES = {"xbox360", "xboxone", "xboxbt", "ds4", "dualsense"};
@@ -223,6 +229,32 @@ public final class BridgeManager {
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
+    }
+
+    public boolean isSheveryInstalled() {
+        try {
+            app.getPackageManager().getPackageInfo(SHEVERY_PACKAGE, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    public boolean isSheveryBackend() {
+        if (!isSheveryInstalled() || !Shizuku.pingBinder()) return false;
+        try {
+            return Shizuku.getVersion() >= 14;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    public boolean shouldRecommendShevery() {
+        return Build.VERSION.SDK_INT >= 37;
+    }
+
+    public String getBackendName() {
+        return isSheveryBackend() ? "Shevery" : "Shizuku";
     }
 
     public String getShizukuVersion() {
@@ -580,6 +612,7 @@ public final class BridgeManager {
                 .append(" --trigger-mode ").append(getTriggerMode());
         if (isTriggerSwap()) command.append(" --trigger-swap");
         if (isTriggerInvert()) command.append(" --trigger-invert");
+        if (isStickDeadzoneEnabled()) command.append(" --stick-deadzone 10");
         String device = getDevice();
         if (device != null && device.length() > 0 && !"auto".equals(device)) {
             command.append(" --device ").append(device);
@@ -674,4 +707,6 @@ public final class BridgeManager {
     public void setTriggerSwap(boolean value) { prefs.edit().putBoolean(KEY_TRIGGER_SWAP, value).apply(); }
     public boolean isTriggerInvert() { return prefs.getBoolean(KEY_TRIGGER_INVERT, false); }
     public void setTriggerInvert(boolean value) { prefs.edit().putBoolean(KEY_TRIGGER_INVERT, value).apply(); }
+    public boolean isStickDeadzoneEnabled() { return prefs.getBoolean(KEY_STICK_DEADZONE, false); }
+    public void setStickDeadzoneEnabled(boolean value) { prefs.edit().putBoolean(KEY_STICK_DEADZONE, value).apply(); }
 }

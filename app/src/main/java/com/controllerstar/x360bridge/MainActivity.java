@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
         advancedContent.addView(text("映射方案（重启桥后生效，保持 auto）", 13, COLOR_MUTED, false));
         Spinner spinner = new Spinner(this);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, BridgeManager.PROFILES);
+                android.R.layout.simple_spinner_item, BridgeManager.PROFILE_LABELS);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         int selected = 0;
@@ -275,6 +275,8 @@ public class MainActivity extends Activity {
                 manager.isTriggerSwap(), (button, checked) -> manager.setTriggerSwap(checked)));
         advancedContent.addView(settingSwitch("反转扳机极性（松开却满行程时开启）",
                 manager.isTriggerInvert(), (button, checked) -> manager.setTriggerInvert(checked)));
+        advancedContent.addView(settingSwitch("摇杆中心防漂移 10%（八爪鱼 3 可尝试，重启桥生效）",
+                manager.isStickDeadzoneEnabled(), (button, checked) -> manager.setStickDeadzoneEnabled(checked)));
         advancedContent.addView(settingSwitch("开机后自动恢复（需 Shizuku 可用）",
                 manager.isAutostart(), (button, checked) -> manager.setAutostart(checked)));
         advancedContent.addView(settingSwitch("独占物理手柄（避免双重输入）",
@@ -454,7 +456,8 @@ public class MainActivity extends Activity {
         if (manager.isShizukuReady()) {
             if (manager.isCommandReady()) {
                 toast(manager.isRemoteProcessFallback()
-                        ? "Shizuku 已连接（远程进程兼容模式）" : "Shizuku 已连接");
+                        ? manager.getBackendName() + " 已连接（远程进程兼容模式）"
+                        : manager.getBackendName() + " 已连接");
             } else if (manager.isServiceConnecting()) {
                 toast("UserService 正在连接，请最多等待约 35 秒");
             } else {
@@ -466,7 +469,22 @@ public class MainActivity extends Activity {
         }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        if (!manager.isShizukuInstalled()) {
+        if (!manager.isShizukuInstalled() && manager.isSheveryInstalled()) {
+            builder.setTitle("需要启用 Shevery 兼容存根")
+                    .setMessage("检测到 Shevery，但手柄桥需要 Shizuku 兼容存根才能识别旧版接口。"
+                            + "请在 Shevery 的「设置 → 应用 → 兼容性存根」中安装 Shizuku 存根，"
+                            + "启动 Shevery 并授权手柄桥，然后返回重新检查。")
+                    .setPositiveButton("打开 Shevery", (dialog, which) -> launchShizuku());
+        } else if (!manager.isShizukuInstalled() && manager.shouldRecommendShevery()) {
+            builder.setTitle("Android 17 建议使用 Shevery")
+                    .setMessage("当前设备为 Android " + Build.VERSION.RELEASE + "（API "
+                            + Build.VERSION.SDK_INT + "）。建议优先使用 Shevery 14.6.5 或更新版本，"
+                            + "它包含 Android 17 接口和联发科 HyperOS UserService 兼容修复。"
+                            + "普通 Shizuku 13.6 仍可在部分设备使用，但出现 UserService 启动失败时无需降级。\n\n"
+                            + "安装 Shevery 后还需在「设置 → 应用 → 兼容性存根」中安装 Shizuku 存根，"
+                            + "再启动并授权手柄桥。")
+                    .setPositiveButton("前往 Shevery 官方下载", (dialog, which) -> openShizukuDownload());
+        } else if (!manager.isShizukuInstalled()) {
             builder.setTitle("需要安装 Shizuku")
                     .setMessage("手柄桥必须借助 Shizuku 获得创建虚拟手柄所需的 shell 权限。"
                             + "本应用自身不能替代它，也不会收集数据。\n\n"
@@ -500,7 +518,9 @@ public class MainActivity extends Activity {
     }
 
     private void launchShizuku() {
-        Intent intent = getPackageManager().getLaunchIntentForPackage(BridgeManager.SHIZUKU_PACKAGE);
+        String packageName = manager.isShizukuInstalled()
+                ? BridgeManager.SHIZUKU_PACKAGE : BridgeManager.SHEVERY_PACKAGE;
+        Intent intent = getPackageManager().getLaunchIntentForPackage(packageName);
         if (intent == null) {
             toast("无法打开 Shizuku，请手动从桌面启动");
             return;
@@ -513,12 +533,15 @@ public class MainActivity extends Activity {
     }
 
     private void openShizukuDownload() {
-        Intent intent = new Intent(Intent.ACTION_VIEW,
-                Uri.parse("https://github.com/RikkaApps/Shizuku/releases"));
+        boolean shevery = manager.shouldRecommendShevery();
+        String url = shevery
+                ? "https://github.com/HmnDev-Tech/shevery/releases"
+                : "https://github.com/RikkaApps/Shizuku/releases";
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
-            toast("未找到浏览器，请访问 github.com/RikkaApps/Shizuku/releases");
+            toast("未找到浏览器，请访问 " + url);
         }
     }
 
@@ -529,8 +552,10 @@ public class MainActivity extends Activity {
                         + "• 蓝牙手柄：在系统设置中完成配对。\n"
                         + "• Type-C / USB 手柄：插好接口，部分设备需开启 OTG。\n"
                         + "• 盖世小鸡 X5 / X5 Lite：使用深蓝灯的原生直连模式，"
-                        + "不要使用触屏映射模式；休眠后按 A/B/X/Y/Home 唤醒。\n\n"
-                        + "检测到后点选手柄，映射方案保持 auto，再启动手柄桥。")
+                        + "不要使用触屏映射模式；休眠后按 A/B/X/Y/Home 唤醒。\n"
+                        + "• 九尾狐一代 / T3 Pro：有线 DS4 可直接检测；若 X/Y 相反，"
+                        + "在高级设置中把映射方案改为 t3pro，星铁的虚拟身份仍保持 Xbox 360。\n\n"
+                        + "检测到后点选手柄，普通手柄的映射方案保持 auto，再启动手柄桥。")
                 .setPositiveButton("重新检测", (dialog, which) -> refreshDevices(true))
                 .setNegativeButton("取消", null)
                 .show();
@@ -665,7 +690,7 @@ public class MainActivity extends Activity {
                     ? "Shizuku 已授权，正在连接服务"
                     : connectionError + "。点击上方链接重试");
         } else if (detected == 0) {
-            summary.setText("Shizuku 已就绪。下一步连接手柄，然后重新检测");
+            summary.setText(manager.getBackendName() + " 已就绪。下一步连接手柄，然后重新检测");
         } else {
             summary.setText("手柄已就绪。保持映射为 auto，点击「③ 启动手柄桥」");
         }

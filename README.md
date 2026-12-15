@@ -1,6 +1,6 @@
 # ControllerStarRail
 
-**当前版本：v0.4.6** · [Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases) · [更新日志](CHANGELOG.md)
+**当前版本：v0.4.7** · [Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases) · [更新日志](CHANGELOG.md)
 
 > 一个 **Shizuku 插件**：让 Android 手机 / 平板上的《崩坏：星穹铁道》（`com.miHoYo.hkrpg`）识别到游戏手柄，在设置中出现「切换控制模式」。无需 root、不修改游戏、不需要网络权限。
 >
@@ -35,7 +35,8 @@
 
 - 官方仓库与文档：<https://github.com/RikkaApps/Shizuku>（下载、激活方式、版本要求以该项目 README 为准）
 - 本项目**不内置、不修改、不分发** Shizuku，请自行安装激活后对本应用授权；一次授权长期记住。
-- 建议使用 **Shizuku 13.6.0+**。未 root 时，设备重启后 Shizuku 自身需要重新激活一次；Android 13+ 连接「可信 WLAN」时 13.6.0+ 可自动启动，满足条件即可全程自动恢复。
+- Android 17（API 37）优先建议使用 **Shevery 14.6.5+**，并在其「设置 → 应用 → 兼容性存根」中安装 Shizuku 存根；旧版 Android 可继续使用官方 Shizuku 13.6.0+。手柄桥会按系统版本给出对应引导。
+- 使用官方 Shizuku 时，未 root 设备重启后可能需要重新激活；Android 13+ 连接「可信 WLAN」时 13.6.0+ 可自动启动，满足条件即可全程自动恢复。
 - 注意区分：桥**启动后**会脱离 Shizuku 独立常驻，直到设备重启前都不用再打开 Shizuku / 无线调试 / App；但「启动桥」与「重启后恢复」这两步始终依赖 Shizuku 授权。
 
 ## 工作原理
@@ -52,6 +53,7 @@
 - 内置 Profile：`auto` / `redmi` / `xbox` / `ps` / `android` / `switch` / `generic`；`auto` 按设备身份或轴布局推断，也支持 `--config` 自定义映射。
 - **身份预设**：`xbox360`（默认）/ `xboxone` / `xboxbt` / `ds4` / `dualsense`，为按型号白名单的游戏提供不同 VID:PID、名称与总线类型；启动日志会打印实际身份与轴绑定表。
 - **扳机专项修复**：按实际轴能力自动绑定，一个虚拟轴只接一个物理源；支持 Android 模拟扳机及 `Z/RZ` 右摇杆 + 数字扳机布局，杜绝 LT/RT 与右摇杆串轴。
+- **新手柄适配**：九尾狐一代 / T3 Pro 提供有线 DS4 的 X/Y 交换 Profile；八爪鱼 3 等漂移手柄可单独开启 10% 摇杆中心死区，默认不影响其他设备。
 - App：「Shizuku → 手柄 → 启动桥」三步引导，Shizuku 未安装 / 未启动 / 未授权时提供对应操作；手柄列表显示连接方式、ID 与建议布局。
 - 通知栏控制与快捷设置磁贴，不打开 App 也能启停。
 - `BOOT_COMPLETED` 接收者 + 短暂前台服务轮询重试，在 Shizuku 可用后自动恢复桥。
@@ -64,7 +66,7 @@
 ### 下载
 
 - 项目与源码：[Gitee](https://gitee.com/icaru3zz/controller-star-rail) / [GitHub](https://github.com/1caru3zz3/ControllerStarRail)。
-- **最新安装包 v0.4.6**：[Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases/tag/v0.4.6)；也可从 [GitHub Releases](https://github.com/1caru3zz3/ControllerStarRail/releases) 获取。
+- **最新安装包 v0.4.7**：[Gitee 发行版](https://gitee.com/icaru3zz/controller-star-rail/releases)；也可从 [GitHub Releases](https://github.com/1caru3zz3/ControllerStarRail/releases) 获取。
 - 与 0.2.x / 0.3.x / 0.4.x 保持同签名，可直接覆盖安装，无需卸载旧版。
 - **必需前置**：[Shizuku 官方仓库](https://github.com/RikkaApps/Shizuku)（自行安装激活，本 APK 不包含）。
 - 问题反馈：[Gitee Issues](https://gitee.com/icaru3zz/controller-star-rail/issues) / [GitHub Issues](https://github.com/1caru3zz3/ControllerStarRail/issues)，建议附上 App 导出的诊断报告。

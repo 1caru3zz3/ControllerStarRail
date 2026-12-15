@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本，日期格式为 YYYY-MM-DD。
 
+## 0.4.7 — 2026-12-15
+
+### 新增与修复
+
+- 新增九尾狐一代 / T3 Pro 的 `t3pro` 映射：针对移动端有线 DS4 模式下 X / Y 相反的用户反馈，仅交换 `BTN_NORTH` / `BTN_WEST`，不改动其他按键、摇杆、扳机和自动设备发现。默认 `auto` 不会套用到其他 GameSir 手柄。
+- 新增默认关闭的摇杆中心防漂移选项：八爪鱼 3 等设备可开启 10% 中心死区，剩余行程重新拉伸，左右摇杆均生效；默认值为 0，不改变 REDMI 和其他手柄行为。诊断报告记录实际死区百分比。
+- App 按 Android 版本引导后端：Android 17（API 37）优先推荐 Shevery 14.6.5+，旧系统继续推荐官方 Shizuku；检测到 Shevery 但缺少 Shizuku 兼容存根时，明确提示安装位置。
+- 诊断报告新增 `sheveryInstalled`、实际 `backend` 和 `recommendShevery`，正常连接提示会显示 Shevery / Shizuku 名称。
+- 映射下拉框显示九尾狐中文说明，连接帮助补充 DS4 有线模式与 X / Y 修复方法；星铁仍应保持 Xbox 360 虚拟身份。
+
+### 验证
+
+- 25 项主机端检查通过，覆盖九尾狐只交换 X / Y、可选死区的边界和全行程、Android 17 判断、Shevery 存根引导和诊断字段。
+- Shevery 14.6.5 + 手柄桥 0.4.7 在 HyperOS OS4.0.4 / Android 17 上已验证正常 UserService、桥启停和服务重启恢复，不使用远程进程兼容模式。
+- REDMI 手柄在 Shevery + Android 17 + 0.4.7 下回归通过：正确选择 redmi Profile，X/Y/A 键值正常，左摇杆满行程和回中正常，deadzone=0 时无额外偏移。九尾狐与八爪鱼 3 的专用选项仍需对应设备用户复验。
+- NDK 三架构静态编译、Gradle `lintRelease` 与 `assembleRelease` 通过；APK 为 0.4.7 / versionCode 14。
+
 ## 0.4.6 — 2026-11-30
 
 ### 修复与诊断
